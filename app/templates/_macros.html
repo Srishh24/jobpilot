@@ -1,0 +1,17 @@
+{% macro score(v) -%}
+{%- if v is none -%}<span class="score s-none">–</span>
+{%- elif v >= 70 -%}<span class="score s-hi">{{ v }}</span>
+{%- elif v >= 45 -%}<span class="score s-mid">{{ v }}</span>
+{%- else -%}<span class="score s-lo">{{ v }}</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro tags(items, cls='') -%}
+{%- for t in items or [] %}<span class="tag {{ cls }}">{{ t }}</span>{% endfor -%}
+{%- endmacro %}
+
+{% macro status(s) -%}<span class="status st-{{ s }}">{{ s.replace('_', ' ') }}</span>{%- endmacro %}
+
+{% macro channel(a) -%}
+{%- if a.channel == 'email' %}✉️ Email to {{ a.apply_target }}
+{%- else %}🖱 Assisted: <a href="{{ a.apply_target }}" target="_blank" rel="noopener">open apply page</a>{% endif -%}
+{%- endmacro %}

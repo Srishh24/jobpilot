@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "_macros.html" import score, tags %}
+{% block title %}Review queue{% endblock %}
+{% block content %}
+<h1>Review queue</h1>
+<p class="sub">Tailored applications waiting for your approval. Nothing is sent until you approve it.
+  Emails sent today: {{ sent_today }} / {{ limit }}.</p>
+{% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+
+<form method="post" action="/queue/bulk">
+<div class="row" style="margin-bottom:8px">
+  <span class="muted">Selected:</span>
+  <button name="action" value="send" class="primary" {{ 'disabled' if not cfg.smtp }}
+          onclick="return confirm('Send the selected email applications now?')">✉️ Approve &amp; send emails</button>
+  <button name="action" value="applied">Mark assisted ones as applied</button>
+  {% if not cfg.smtp %}<span class="small muted">Email sending needs SMTP settings in .env.</span>{% endif %}
+</div>
+<table>
+  <tr><th style="width:28px"><input type="checkbox" data-check-all></th><th>AI</th><th>Job</th><th>How</th>
+      <th>Skills added for you to prepare</th><th></th></tr>
+  {% for a, j in rows %}
+  <tr>
+    <td><input type="checkbox" name="ids" value="{{ a.id }}"></td>
+    <td>{{ score(j.ai_score) }}</td>
+    <td><a href="/queue/{{ a.id }}"><b>{{ j.title }}</b></a><br><span class="muted">{{ j.company }} · {{ j.location }}</span></td>
+    <td class="small">{% if a.channel == 'email' %}✉️ {{ a.apply_target }}{% else %}🖱 assisted ({{ j.publisher or 'website' }}){% endif %}</td>
+    <td class="small">{{ tags(a.added_skills, 'add') or '–' }}</td>
+    <td><a class="btn" href="/queue/{{ a.id }}">Review</a></td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6" class="muted">The queue is empty. Tailor jobs from the <a href="/jobs">job feed</a>.</td></tr>
+  {% endfor %}
+</table>
+</form>
+{% endblock %}

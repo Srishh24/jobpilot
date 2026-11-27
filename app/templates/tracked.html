@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "_macros.html" import score, tags, status as st, channel %}
+{% block title %}{{ job.title }}{% endblock %}
+{% block content %}
+{% set an = job.analysis or {} %}
+<p><a href="/tracker">← Applied jobs</a></p>
+<h1>{{ job.title }} {{ st(a.status) }}</h1>
+<p class="sub">{{ job.company }} · {{ job.location }} · via {{ job.publisher or job.source }}{% if job.salary %} · {{ job.salary }}{% endif %}
+  {% if job.url %} · <a href="{{ job.url }}" target="_blank" rel="noopener">posting ↗</a>{% endif %}</p>
+
+<div class="grid2">
+  <div>
+    <form method="post" action="/tracker/{{ a.id }}" class="card">
+      <h2 style="margin-top:0">Status &amp; notes</h2>
+      <div class="row">
+        <select name="status" style="max-width:200px">
+          {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if a.status == s }}>{{ s.replace('_', ' ')|capitalize }}</option>{% endfor %}
+        </select>
+        <button class="primary">Save</button>
+      </div>
+      <label>Notes (recruiter name, interview dates, feedback…)</label>
+      <textarea name="notes" rows="5" class="prose">{{ a.notes }}</textarea>
+    </form>
+
+    <div class="card">
+      <h2 style="margin-top:0">Application</h2>
+      <dl class="kv">
+        <dt>Applied on</dt><dd>{{ (a.applied_at|local).strftime('%d %b %Y, %H:%M') if a.applied_at else '–' }}</dd>
+        <dt>Channel</dt><dd>{{ channel(a) }}</dd>
+        <dt>Match</dt><dd>AI {{ score(job.ai_score) }} · keyword {{ score(job.keyword_score) }}</dd>
+        <dt>Resume sent</dt><dd><a href="/applications/{{ a.id }}/resume.pdf" target="_blank">Open PDF</a></dd>
+      </dl>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Interview prep</h2>
+      <dl class="kv">
+        <dt>Added to resume</dt><dd>{{ tags(a.added_skills, 'add') or 'Nothing; every skill is from your master resume.' }}</dd>
+        <dt>Missing from master</dt><dd>{{ tags(an.missing_skills, 'miss') or '–' }}</dd>
+      </dl>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">What the job requires</h2>
+      <dl class="kv">
+        {% if an.summary %}<dt>Summary</dt><dd>{{ an.summary }}</dd>{% endif %}
+        <dt>Required</dt><dd>{{ tags(an.required_skills) or '–' }}</dd>
+        <dt>Nice to have</dt><dd>{{ tags(an.nice_to_have) or '–' }}</dd>
+        <dt>Experience</dt><dd>{{ an.experience_required or '–' }} {% if an.seniority %}<span class="muted">({{ an.seniority }})</span>{% endif %}</dd>
+        <dt>Salary</dt><dd>{{ job.salary or an.salary or '–' }}</dd>
+      </dl>
+    </div>
+
+    {% if a.cover_letter %}
+    <div class="card"><h2 style="margin-top:0">Cover letter sent</h2><div class="jd">{{ a.cover_letter }}</div></div>
+    {% endif %}
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Full job description</h2>
+    <div class="jd" style="max-height:1100px">{{ job.description }}</div>
+  </div>
+</div>
+{% endblock %}

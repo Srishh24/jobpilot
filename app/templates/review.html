@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% from "_macros.html" import score, tags %}
+{% block title %}Review: {{ job.title }}{% endblock %}
+{% block content %}
+{% set an = job.analysis or {} %}
+<p><a href="/queue">← Review queue</a></p>
+<div class="row spread">
+  <div>
+    <h1>{{ job.title }} {{ score(job.ai_score) }}</h1>
+    <p class="sub">{{ job.company }} · {{ job.location }} · via {{ job.publisher or job.source }} ·
+      <a href="/jobs/{{ job.id }}">job details</a>{% if job.url %} · <a href="{{ job.url }}" target="_blank" rel="noopener">posting ↗</a>{% endif %}</p>
+  </div>
+  <form method="post" action="/queue/{{ a.id }}/discard" onsubmit="return confirm('Discard this application?')"><button class="danger">Discard</button></form>
+</div>
+{% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+{% if saved %}<div class="alert ok">Saved and PDF rebuilt.</div>{% endif %}
+{% if a.status != 'draft' %}<div class="alert info">Already applied. <a href="/tracker/{{ a.id }}">Open in tracker</a>.</div>{% endif %}
+
+{% if a.added_skills %}
+<div class="alert info"><b>Skills added that are not in your master resume (prepare these before interviews):</b><br>{{ tags(a.added_skills, 'add') }}</div>
+{% endif %}
+
+<div class="card">
+  <h2 style="margin-top:0">Apply</h2>
+  {% if a.channel == 'email' %}
+    <p>This will email <b>{{ a.apply_target }}</b> from your SMTP account with the cover letter below as the body and the resume PDF attached.</p>
+    <form method="post" action="/queue/{{ a.id }}/send" onsubmit="return confirm('Send this application email now?')">
+      <button class="primary" {{ 'disabled' if not cfg.smtp or a.status != 'draft' }}>✉️ Approve &amp; send email</button>
+      {% if not cfg.smtp %}<span class="small muted">Configure SMTP in .env first.</span>{% endif %}
+    </form>
+  {% else %}
+    {% if fill %}
+      {% if fill.state in ['starting', 'loading'] %}<meta http-equiv="refresh" content="3">{% endif %}
+      <div class="alert {{ 'err' if fill.state == 'error' else 'info' }}">
+        {% if fill.state in ['starting', 'loading'] %}⏳ {% elif fill.state == 'filled' %}🖊 Browser window open: {% elif fill.state == 'closed' %}Window closed. {% endif %}{{ fill.message }}
+        {% if fill.report and fill.report.todo %}<br><span class="small">Still needs you: {{ fill.report.todo[:8]|join(' · ') }}</span>{% endif %}
+      </div>
+    {% endif %}
+    {% if can_fill %}
+    <ol>
+      <li><form method="post" action="/queue/{{ a.id }}/autofill" style="display:inline">
+            <button class="primary" {{ 'disabled' if fill_busy or a.status != 'draft' }}>🖊 Open form &amp; autofill{{ ' (' ~ ats ~ ')' if ats }}</button></form>
+          <span class="small muted">Opens a Chrome window, attaches this resume and fills your details. You review, finish the captcha and press Submit.</span></li>
+      <li><form method="post" action="/queue/{{ a.id }}/applied" style="display:inline"><button {{ 'disabled' if a.status != 'draft' }}>✔ I submitted it, move to tracker</button></form></li>
+    </ol>
+    <p class="small muted">Or do it by hand: <a href="/applications/{{ a.id }}/resume.pdf" download>download the resume</a> and
+      <a href="{{ a.apply_target }}" target="_blank" rel="noopener">open the apply page ↗</a>.</p>
+    {% else %}
+    <ol>
+      <li><a class="btn" href="/applications/{{ a.id }}/resume.pdf" download>⬇ Download tailored resume</a></li>
+      <li>Copy the cover letter below if the form asks for one.</li>
+      <li><a class="btn" href="{{ a.apply_target }}" target="_blank" rel="noopener">Open apply page ↗</a> and submit with this resume.
+        <span class="small muted">(Autofill is off for login-walled sites like LinkedIn and Naukri, to keep your account safe.)</span></li>
+      <li><form method="post" action="/queue/{{ a.id }}/applied" style="display:inline"><button class="primary" {{ 'disabled' if a.status != 'draft' }}>✔ I applied, move to tracker</button></form></li>
+    </ol>
+    {% endif %}
+  {% endif %}
+</div>
+
+<div class="grid2">
+  <div>
+    <form method="post" action="/queue/{{ a.id }}/save" class="card">
+      <h2 style="margin-top:0">Edit before sending</h2>
+      <div class="grid2">
+        <div><label>Apply by</label>
+          <select name="channel">
+            <option value="email" {{ 'selected' if a.channel == 'email' }}>Email</option>
+            <option value="assisted" {{ 'selected' if a.channel != 'email' }}>Assisted (website / portal)</option>
+          </select></div>
+        <div><label>Email address or apply URL</label><input type="text" name="apply_target" value="{{ a.apply_target }}"></div>
+      </div>
+      <label>Email subject</label><input type="text" name="email_subject" value="{{ a.email_subject }}">
+      <label>Cover letter / email body</label><textarea name="cover_letter" rows="10" class="prose">{{ a.cover_letter }}</textarea>
+      <label>Tailored resume (YAML)</label><textarea name="resume_yaml" rows="26">{{ resume_yaml }}</textarea>
+      <p class="row"><button class="primary">Save &amp; rebuild PDF</button></p>
+    </form>
+    <form method="post" action="/queue/{{ a.id }}/retailor"><button {{ 'disabled' if counts.running }}>↻ Re-tailor with AI from scratch</button></form>
+    <div class="card" style="margin-top:16px">
+      <h2 style="margin-top:0">What the job asks for</h2>
+      <dl class="kv">
+        <dt>Required</dt><dd>{{ tags(an.required_skills) or '–' }}</dd>
+        <dt>Nice to have</dt><dd>{{ tags(an.nice_to_have) or '–' }}</dd>
+        <dt>Experience</dt><dd>{{ an.experience_required or '–' }}</dd>
+        <dt>Why this score</dt><dd>{{ an.match_reasons or '–' }}</dd>
+      </dl>
+    </div>
+  </div>
+  <div>
+    <iframe class="pdf" src="/applications/{{ a.id }}/resume.pdf?v={{ a.updated_at.timestamp()|int }}"></iframe>
+    <p class="small muted">Tailored by {{ a.tailor_model }} · {{ (a.updated_at|local).strftime('%d %b %H:%M') }}</p>
+  </div>
+</div>
+{% endblock %}

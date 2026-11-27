@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Runs{% endblock %}
+{% block content %}
+<p><a href="/settings">← Settings</a></p>
+<h1>Recent runs</h1>
+<table>
+  <tr><th>#</th><th>Kind</th><th>Status</th><th>Started</th><th>Last line</th></tr>
+  {% for r in runs %}
+  <tr><td><a href="/runs/{{ r.id }}">{{ r.id }}</a></td><td>{{ r.kind }}</td><td>{{ r.status }}</td>
+    <td class="small">{{ (r.started_at|local).strftime('%d %b %H:%M') }}</td>
+    <td class="small muted">{{ (r.message or '').split('\n')[-1][:140] }}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">No runs yet.</td></tr>{% endfor %}
+</table>
+{% endblock %}

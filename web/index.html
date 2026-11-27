@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.anthropic.com https://jsearch.p.rapidapi.com; img-src 'self' data: blob:; frame-src blob:; object-src 'none'; base-uri 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>JobPilot · AI job applications</title>
+  <meta name="description" content="Find jobs across company career sites and job portals, tailor your resume with AI, and track every application.">
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🧭%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+<header>
+  <a class="brand" href="#/">🧭 JobPilot</a>
+  <nav>
+    <a href="#/jobs" data-nav="jobs">Job feed</a>
+    <a href="#/queue" data-nav="queue">Review queue <span class="pill" id="n-queue">0</span></a>
+    <a href="#/tracker" data-nav="tracker">Applied jobs <span class="pill" id="n-tracked">0</span></a>
+    <a href="#/resume" data-nav="resume">My resume</a>
+    <a href="#/settings" data-nav="settings">Settings</a>
+    <a href="#/help" data-nav="help">Help</a>
+  </nav>
+</header>
+<div id="task" hidden></div>
+<main id="app"><p class="muted">Loading…</p></main>
+<noscript><main><p>JobPilot needs JavaScript.</p></main></noscript>
+<script src="vendor/pdfmake.min.js" defer></script>
+<script src="vendor/vfs_fonts.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

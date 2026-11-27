@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_macros.html" import score, tags %}
+{% block title %}{{ job.title }}{% endblock %}
+{% block content %}
+{% set a = job.analysis or {} %}
+<p><a href="/jobs">← Job feed</a></p>
+<div class="row spread">
+  <div>
+    <h1>{{ job.title }}</h1>
+    <p class="sub">{{ job.company }} · {{ job.location }} · via {{ job.publisher or job.source }}{% if job.salary %} · {{ job.salary }}{% endif %}</p>
+  </div>
+  <div class="row">
+    {% if application %}
+      <a class="btn primary" href="{{ '/queue/' ~ application.id if application.status == 'draft' else '/tracker/' ~ application.id }}">
+        {{ 'Review application' if application.status == 'draft' else 'View in tracker' }}</a>
+    {% else %}
+      <form method="post" action="/jobs/{{ job.id }}/tailor"><button class="primary" {{ 'disabled' if counts.running }}>Tailor resume &amp; queue</button></form>
+    {% endif %}
+    {% if job.status in ['new', 'analyzed'] %}
+      <form method="post" action="/jobs/{{ job.id }}/status"><input type="hidden" name="action" value="skip"><button>Skip</button></form>
+    {% elif job.status == 'skipped' %}
+      <form method="post" action="/jobs/{{ job.id }}/status"><input type="hidden" name="action" value="restore"><button>Restore</button></form>
+    {% endif %}
+    {% if job.url %}<a class="btn" href="{{ job.url }}" target="_blank" rel="noopener">Open posting ↗</a>{% endif %}
+  </div>
+</div>
+{% if job.error %}<div class="alert err">{{ job.error }}</div>{% endif %}
+
+<div class="grid2">
+  <div class="card">
+    <h2 style="margin-top:0">Fit</h2>
+    <dl class="kv">
+      <dt>AI match</dt><dd>{{ score(job.ai_score) }} {{ a.match_reasons }}</dd>
+      <dt>Keyword match</dt><dd>{{ score(job.keyword_score) }}</dd>
+      <dt>Your skills found</dt><dd>{{ tags(job.matched_skills) }}</dd>
+      {% if a.missing_skills %}<dt>You lack</dt><dd>{{ tags(a.missing_skills, 'miss') }}</dd>{% endif %}
+    </dl>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Requirements</h2>
+    <dl class="kv">
+      {% if a.summary %}<dt>Summary</dt><dd>{{ a.summary }}</dd>{% endif %}
+      <dt>Required</dt><dd>{{ tags(a.required_skills) or '–' }}</dd>
+      <dt>Nice to have</dt><dd>{{ tags(a.nice_to_have) or '–' }}</dd>
+      <dt>Experience</dt><dd>{{ a.experience_required or '–' }} {% if a.seniority %}<span class="muted">({{ a.seniority }})</span>{% endif %}</dd>
+      <dt>Apply by</dt><dd>{% if job.apply_email %}✉️ {{ job.apply_email }}{% else %}Website / job portal{% endif %}</dd>
+      {% if job.apply_options %}<dt>Apply links</dt><dd>{% for o in job.apply_options %}<a href="{{ o.link }}" target="_blank" rel="noopener">{{ o.publisher or 'link' }}</a>{{ ', ' if not loop.last }}{% endfor %}</dd>{% endif %}
+    </dl>
+  </div>
+</div>
+<div class="card">
+  <h2 style="margin-top:0">Job description</h2>
+  <div class="jd">{{ job.description }}</div>
+</div>
+{% endblock %}

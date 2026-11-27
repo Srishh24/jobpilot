@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Master profile{% endblock %}
+{% block content %}
+<h1>Master profile</h1>
+<p class="sub">Your master resume and search preferences. Replace every [bracketed placeholder] with your real details before applying.</p>
+{% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+{% if saved %}<div class="alert ok">Saved {{ 'master resume' if saved == 'master' else 'preferences' }}.</div>{% endif %}
+{% if '[' in master %}<div class="alert info">Your master resume still contains [placeholders]. Fill them in, or they will appear in tailored resumes.</div>{% endif %}
+
+<div class="grid2">
+  <form method="post" action="/profile/master" class="card">
+    <div class="row spread"><h2 style="margin:0">Master resume (YAML)</h2><a class="btn" href="/profile/master.pdf" target="_blank">Preview PDF</a></div>
+    <textarea name="text" rows="44">{{ master }}</textarea>
+    <p><button class="primary">Save master resume</button></p>
+  </form>
+  <form method="post" action="/profile/prefs" class="card">
+    <h2 style="margin-top:0">Search preferences (YAML)</h2>
+    <textarea name="text" rows="44">{{ prefs }}</textarea>
+    <p><button class="primary">Save preferences</button></p>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_macros.html" import score, tags %}
+{% block title %}Job feed{% endblock %}
+{% block content %}
+<div class="row spread">
+  <div>
+    <h1>Job feed</h1>
+    <p class="sub">Jobs found for {{ prefs.target_roles|join(', ') }} in {{ prefs.search_locations|join(', ') }}.
+      Jobs scoring {{ prefs.auto_tailor_min_ai_score }}+ are tailored automatically and moved to the review queue.</p>
+  </div>
+  <div class="row">
+    <a class="btn" href="/jobs/new">+ Add job by hand</a>
+    <form method="post" action="/search"><button class="primary" {{ 'disabled' if counts.running }}>🔎 Search all sources</button></form>
+  </div>
+</div>
+
+{% if not cfg.jsearch and not cfg.adzuna %}
+<div class="alert info">Search covers {{ prefs.company_boards|length }} company career boards (no key needed). Add <b>RAPIDAPI_KEY</b>
+to <code>.env</code> to also search LinkedIn, Naukri and Indeed listings, or paste a job in with “Add job by hand”.</div>
+{% endif %}
+{% if not cfg.anthropic %}
+<div class="alert info">No <b>ANTHROPIC_API_KEY</b>: analysis and tailoring use a basic keyword fallback. Add the key for AI scoring and real resume rewriting.</div>
+{% endif %}
+
+<form method="get" class="row" style="margin-bottom:12px">
+  <input type="search" name="q" value="{{ q }}" placeholder="Filter by title, company or JD text" style="max-width:340px">
+  <select name="show" style="max-width:150px">
+    <option value="open" {{ 'selected' if show=='open' }}>Open</option>
+    <option value="skipped" {{ 'selected' if show=='skipped' }}>Skipped</option>
+    <option value="all" {{ 'selected' if show=='all' }}>All</option>
+  </select>
+  <button>Filter</button>
+</form>
+
+<form method="post" action="/jobs/bulk">
+<div class="row" style="margin-bottom:8px">
+  <span class="muted">Selected:</span>
+  <button name="action" value="tailor" class="primary" {{ 'disabled' if counts.running }}>Tailor &amp; queue</button>
+  <button name="action" value="analyze" {{ 'disabled' if counts.running }}>Analyze with AI</button>
+  <button name="action" value="skip">Skip</button>
+</div>
+<table>
+  <tr>
+    <th style="width:28px"><input type="checkbox" data-check-all></th>
+    <th>AI</th><th>Kw</th><th>Job</th><th>Location</th><th>Via</th><th>Your matching skills</th><th>Posted</th>
+  </tr>
+  {% for j in jobs %}
+  <tr>
+    <td><input type="checkbox" name="ids" value="{{ j.id }}"></td>
+    <td>{{ score(j.ai_score) }}</td>
+    <td>{{ score(j.keyword_score) }}</td>
+    <td><a href="/jobs/{{ j.id }}"><b>{{ j.title }}</b></a><br><span class="muted">{{ j.company }}</span>
+      {% if j.apply_email %}<span class="tag">✉️ email apply</span>{% endif %}
+      {% if j.status not in ['new', 'analyzed'] %}<span class="tag">{{ j.status }}</span>{% endif %}
+      {% if j.error %}<br><span class="small danger">{{ j.error[:120] }}</span>{% endif %}
+    </td>
+    <td class="small">{{ j.location }}{% if j.is_remote %} · remote{% endif %}</td>
+    <td class="small">{{ j.publisher or j.source }}</td>
+    <td class="small">{{ tags(j.matched_skills[:8]) }}{% if j.matched_skills|length > 8 %} +{{ j.matched_skills|length - 8 }}{% endif %}</td>
+    <td class="small muted">{{ (j.posted_at or '')[:10] }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="8" class="muted">No jobs here yet. Press “Search all sources”.</td></tr>
+  {% endfor %}
+</table>
+</form>
+{% endblock %}

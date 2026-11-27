@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Add job{% endblock %}
+{% block content %}
+<p><a href="/jobs">← Job feed</a></p>
+<h1>Add a job by hand</h1>
+<p class="sub">Paste a posting you found on LinkedIn, Naukri, a WhatsApp group or anywhere else. It is analyzed, tailored and put in the review queue.</p>
+<form method="post" action="/jobs/new" class="card">
+  <div class="grid2">
+    <div><label>Job title *</label><input type="text" name="title" required></div>
+    <div><label>Company</label><input type="text" name="company"></div>
+    <div><label>Location</label><input type="text" name="location" placeholder="Noida"></div>
+    <div><label>Found on</label><input type="text" name="publisher" placeholder="LinkedIn, Naukri.com, referral…"></div>
+    <div><label>Posting / apply URL</label><input type="url" name="url"></div>
+    <div><label>Apply email (if the post gives one)</label><input type="email" name="apply_email" placeholder="careers@company.com"></div>
+  </div>
+  <label>Full job description *</label>
+  <textarea name="description" rows="16" class="prose" required></textarea>
+  <p><button class="primary">Analyze, tailor &amp; queue</button></p>
+</form>
+{% endblock %}

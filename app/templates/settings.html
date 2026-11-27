@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+<p class="sub">Keys and accounts are read from <code>jobpilot/.env</code>. Edit that file and restart the app to change them.</p>
+
+<div class="card">
+  <h2 style="margin-top:0">Integrations</h2>
+  <dl class="kv">
+    <dt class="{{ 'ok-dot' if cfg.anthropic else 'no-dot' }}">AI (Anthropic)</dt>
+    <dd>{% if cfg.anthropic %}Analysis: <code>{{ c.ANALYZE_MODEL }}</code> · Tailoring: <code>{{ c.TAILOR_MODEL }}</code>
+        {% else %}Not set. Add <code>ANTHROPIC_API_KEY</code>. Until then a keyword fallback is used.{% endif %}</dd>
+    <dt class="{{ 'ok-dot' if prefs.company_boards else 'no-dot' }}">Company boards</dt>
+    <dd>{{ prefs.company_boards|length }} Greenhouse / Lever / Ashby boards, no key needed:
+        {{ prefs.company_boards|map(attribute='name')|join(', ') }}. Edit the list under Master profile → preferences.</dd>
+    <dt class="{{ 'ok-dot' if cfg.jsearch else 'no-dot' }}">JSearch</dt>
+    <dd>{{ 'Configured' if cfg.jsearch else 'Not set. Add RAPIDAPI_KEY.' }} Google for Jobs results: LinkedIn, Naukri, Indeed, Glassdoor, company sites.</dd>
+    <dt class="{{ 'ok-dot' if cfg.adzuna else 'no-dot' }}">Adzuna</dt>
+    <dd>{{ 'Configured' if cfg.adzuna else 'Not set. Add ADZUNA_APP_ID and ADZUNA_APP_KEY.' }}</dd>
+    <dt class="{{ 'ok-dot' if cfg.smtp else 'no-dot' }}">Email (SMTP)</dt>
+    <dd>{% if cfg.smtp %}{{ c.SMTP_USER }} via {{ c.SMTP_HOST }}:{{ c.SMTP_PORT }} · sent today {{ sent_today }} / {{ c.DAILY_EMAIL_LIMIT }}
+        {% else %}Not set. Add SMTP_USER and SMTP_PASSWORD (Gmail app password).{% endif %}</dd>
+  </dl>
+</div>
+<p><a href="/runs">View recent background runs →</a></p>
+{% endblock %}

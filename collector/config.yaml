@@ -1,0 +1,131 @@
+# JobPilot job collector. A GitHub Action runs this every 6 hours and publishes
+# the jobs with the website. Everyone using the site picks their own regions and
+# skills in their browser; this file decides which jobs are collected at all.
+
+# Region id -> words that mark a job's location as being in that region.
+regions:
+  ncr:        {name: "Delhi NCR (Delhi, Noida, Gurugram, Ghaziabad, Faridabad)", match: [delhi, new delhi, noida, greater noida, gurgaon, gurugram, ghaziabad, faridabad, ncr]}
+  bengaluru:  {name: "Bengaluru", match: [bengaluru, bangalore, bengalore]}
+  hyderabad:  {name: "Hyderabad", match: [hyderabad, secunderabad]}
+  pune:       {name: "Pune", match: [pune]}
+  mumbai:     {name: "Mumbai", match: [mumbai, navi mumbai, thane, bombay]}
+  chennai:    {name: "Chennai", match: [chennai]}
+  kolkata:    {name: "Kolkata", match: [kolkata]}
+  ahmedabad:  {name: "Ahmedabad", match: [ahmedabad, gandhinagar]}
+  chandigarh: {name: "Chandigarh / Mohali", match: [chandigarh, mohali, panchkula]}
+  jaipur:     {name: "Jaipur", match: [jaipur]}
+  remote:     {name: "Remote (India)", match: []}   # remote jobs open to India
+  india:      {name: "India, city not stated", match: []}
+
+# Paid / keyed aggregators (keys come from GitHub repo secrets).
+# JSearch = Google for Jobs: LinkedIn, Naukri, Indeed, Glassdoor, foundit, Shine,
+# company sites. Free tier is ~200 requests/month, so it runs once a day.
+jsearch:
+  min_hours_between_runs: 20
+  date_posted: 3days
+  queries:   # each line costs 1 request (10 jobs) per day
+    - cloud engineer jobs in Delhi NCR
+    - devops engineer jobs in Delhi NCR
+    - aws engineer jobs in Noida
+    - data engineer jobs in Gurugram
+    - software engineer jobs in Delhi NCR
+    - data analyst jobs in Delhi NCR
+
+adzuna:      # free key at developer.adzuna.com
+  queries:
+    - {what: cloud engineer, where: Delhi}
+    - {what: devops, where: Noida}
+    - {what: aws, where: Gurgaon}
+    - {what: data engineer, where: Delhi}
+    - {what: software engineer, where: Noida}
+
+jooble:      # free key at jooble.org/api/about
+  queries:
+    - {keywords: cloud engineer, location: Delhi}
+    - {keywords: devops engineer, location: Noida}
+    - {keywords: aws, location: Gurgaon}
+    - {keywords: data engineer, location: Delhi}
+
+# Keep jobs from aggregators this many days after they were last seen.
+keep_days: 21
+# Trim very long descriptions (characters).
+max_description: 9000
+
+# Company career sites (free public APIs). Add any company that uses one of these:
+#   greenhouse: job-boards.greenhouse.io/<slug>      lever: jobs.lever.co/<slug>
+#   ashby: jobs.ashbyhq.com/<slug>                   smartrecruiters: jobs.smartrecruiters.com/<slug>
+#   workable: apply.workable.com/<slug>              workday: <tenant>.<wdN>.myworkdayjobs.com/<site> -> slug "tenant/wdN/site"
+boards:
+  # Greenhouse
+  - {ats: greenhouse, slug: mongodb, name: MongoDB}
+  - {ats: greenhouse, slug: agoda, name: Agoda}
+  - {ats: greenhouse, slug: pubmatic, name: PubMatic}
+  - {ats: greenhouse, slug: airbnb, name: Airbnb}
+  - {ats: greenhouse, slug: zscaler, name: Zscaler}
+  - {ats: greenhouse, slug: inmobi, name: InMobi}
+  - {ats: greenhouse, slug: rubrik, name: Rubrik}
+  - {ats: greenhouse, slug: okta, name: Okta}
+  - {ats: greenhouse, slug: newrelic, name: New Relic}
+  - {ats: greenhouse, slug: elastic, name: Elastic}
+  - {ats: greenhouse, slug: databricks, name: Databricks}
+  - {ats: greenhouse, slug: purestorage, name: Pure Storage}
+  - {ats: greenhouse, slug: stripe, name: Stripe}
+  - {ats: greenhouse, slug: sigmoid, name: Sigmoid}
+  - {ats: greenhouse, slug: gitlab, name: GitLab}
+  - {ats: greenhouse, slug: smartsheet, name: Smartsheet}
+  - {ats: greenhouse, slug: netskope, name: Netskope}
+  - {ats: greenhouse, slug: twilio, name: Twilio}
+  - {ats: greenhouse, slug: glance, name: Glance}
+  - {ats: greenhouse, slug: druva, name: Druva}
+  - {ats: greenhouse, slug: sumologic, name: Sumo Logic}
+  - {ats: greenhouse, slug: commvault, name: Commvault}
+  - {ats: greenhouse, slug: datadog, name: Datadog}
+  - {ats: greenhouse, slug: groww, name: Groww}
+  - {ats: greenhouse, slug: observeai, name: Observe.AI}
+  - {ats: greenhouse, slug: fastly, name: Fastly}
+  - {ats: greenhouse, slug: pingidentity, name: Ping Identity}
+  - {ats: greenhouse, slug: adyen, name: Adyen}
+  - {ats: greenhouse, slug: figma, name: Figma}
+  # Lever
+  - {ats: lever, slug: paytm, name: Paytm}
+  - {ats: lever, slug: meesho, name: Meesho}
+  - {ats: lever, slug: hevodata, name: Hevo Data}
+  - {ats: lever, slug: mindtickle, name: Mindtickle}
+  - {ats: lever, slug: cred, name: CRED}
+  # Ashby
+  - {ats: ashby, slug: sarvam, name: Sarvam AI}
+  - {ats: ashby, slug: openai, name: OpenAI}
+  - {ats: ashby, slug: snowflake, name: Snowflake}
+  - {ats: ashby, slug: atlan, name: Atlan}
+  - {ats: ashby, slug: notion, name: Notion}
+  # SmartRecruiters
+  - {ats: smartrecruiters, slug: swiggy, name: Swiggy}
+  - {ats: smartrecruiters, slug: ServiceNow, name: ServiceNow}
+  - {ats: smartrecruiters, slug: NielsenIQ, name: NielsenIQ}
+  - {ats: smartrecruiters, slug: BoschGroup, name: Bosch}
+  - {ats: smartrecruiters, slug: Experian, name: Experian}
+  - {ats: smartrecruiters, slug: wise, name: Wise}
+  - {ats: smartrecruiters, slug: freshworks, name: Freshworks}
+  - {ats: smartrecruiters, slug: endava, name: Endava}
+  - {ats: smartrecruiters, slug: grab, name: Grab}
+  - {ats: smartrecruiters, slug: ixigo, name: ixigo}
+  - {ats: smartrecruiters, slug: WesternDigital, name: Western Digital}
+  - {ats: smartrecruiters, slug: unacademy, name: Unacademy}
+  # Workable
+  - {ats: workable, slug: leena-ai, name: Leena AI}
+  # Workday (large employers)
+  - {ats: workday, slug: adobe/wd5/external_experienced, name: Adobe}
+  - {ats: workday, slug: nvidia/wd5/NVIDIAExternalCareerSite, name: NVIDIA}
+  - {ats: workday, slug: thomsonreuters/wd5/External_Career_Site, name: Thomson Reuters}
+  - {ats: workday, slug: spgi/wd5/SPGI_Careers, name: S&P Global}
+  - {ats: workday, slug: hp/wd5/ExternalCareerSite, name: HP}
+  - {ats: workday, slug: hpe/wd5/Jobsathpe, name: HPE}
+  - {ats: workday, slug: workday/wd5/Workday, name: Workday}
+  - {ats: workday, slug: citi/wd5/2, name: Citi}
+  - {ats: workday, slug: fis/wd5/SearchJobs, name: FIS}
+  - {ats: workday, slug: crowdstrike/wd5/crowdstrikecareers, name: CrowdStrike}
+  - {ats: workday, slug: motorolasolutions/wd5/Careers, name: Motorola Solutions}
+  - {ats: workday, slug: target/wd5/targetcareers, name: Target}
+  - {ats: workday, slug: gsk/wd5/GSKCareers, name: GSK}
+  - {ats: workday, slug: baxter/wd1/baxter, name: Baxter}
+  - {ats: workday, slug: autodesk/wd1/Ext, name: Autodesk}

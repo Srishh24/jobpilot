@@ -1,0 +1,90 @@
+# Master resume. Edit this on the Profile page (or in data/master_resume.yaml).
+# Everything in [brackets] is a placeholder to replace with your real details.
+# The AI tailors from this file: it rewrites the headline, summary, skills and
+# bullets per job, and may add JD skills you list as "to prepare". It never
+# changes your name, contact details, employers, titles, dates, certifications
+# or education.
+
+name: "[Your Name]"
+headline: "CloudOps Engineer | AWS | Automation & AI | Data Analytics"
+contact:
+  email: "[you@example.com]"
+  phone: "[+91-XXXXXXXXXX]"
+  location: "Noida, Uttar Pradesh, India"
+  linkedin: "[linkedin.com/in/your-profile]"
+  github: "[github.com/your-handle]"
+
+summary: >-
+  CloudOps Engineer with [3+] years of experience running and automating AWS
+  workloads. Builds Python and Lambda automations that remove manual
+  operational work, and applies generative AI (Amazon Bedrock, LLM agents) to
+  incident triage, reporting and runbooks. Works with Athena, Glue and
+  QuickSight to turn cloud and operational data into dashboards. Holds both
+  AWS foundational certifications (Cloud Practitioner and AI Practitioner).
+
+skills:
+  - category: Cloud (AWS)
+    items: [EC2, S3, IAM, VPC, Lambda, CloudWatch, CloudTrail, AWS Config, Systems Manager (SSM), EventBridge, Step Functions, SNS, SQS, RDS, DynamoDB, Route 53, ELB, Auto Scaling, AWS Organizations, Cost Explorer]
+  - category: Automation & IaC
+    items: [Python, Boto3, Bash, Terraform, CloudFormation, AWS CDK, GitHub Actions, Jenkins, Ansible]
+  - category: AI & GenAI
+    items: [Amazon Bedrock, Generative AI, LLM Agents, Prompt Engineering, RAG, LangChain, Amazon Q, OpenAI API]
+  - category: Data & Analytics
+    items: [Amazon Athena, AWS Glue, Amazon QuickSight, SQL, AWS Glue Data Catalog, Pandas, S3 Data Lake]
+  - category: Operations & Monitoring
+    items: [Incident Management, Monitoring & Alerting, Patch Management, Backup & DR, Cost Optimization, ITIL, Linux Administration, Jira, ServiceNow]
+  - category: Containers
+    items: [Docker, Amazon ECS, Amazon EKS basics]
+
+experience:
+  - company: "[Current Company Pvt. Ltd.]"
+    title: "CloudOps Engineer"
+    location: "Noida"
+    start: "[Jan 2023]"
+    end: "Present"
+    bullets:
+      - "Operate [40+] AWS accounts under AWS Organizations, covering EC2, RDS, S3, Lambda and VPC workloads with [99.9%] uptime."
+      - "Automated [25+] recurring operational tasks (snapshot cleanup, tag compliance, start/stop schedules, IAM key rotation) with Python, Boto3, Lambda and EventBridge, saving about [30] engineer-hours a month."
+      - "Built a GenAI incident-triage assistant on Amazon Bedrock that summarizes CloudWatch alarms and CloudTrail events and suggests runbook steps, cutting mean time to acknowledge by [35%]."
+      - "Created a cost and usage analytics pipeline: Cost and Usage Reports in S3, cataloged by AWS Glue, queried with Athena and visualized in QuickSight dashboards used by [finance and engineering leads]."
+      - "Wrote Terraform and CloudFormation templates for standard VPC, IAM and monitoring baselines, so new accounts are provisioned the same way every time."
+      - "Run patching with SSM Patch Manager and maintain backup plans with AWS Backup, keeping audit findings at [zero critical]."
+
+  - company: "[Previous Company]"
+    title: "Associate Cloud Engineer"
+    location: "Gurugram"
+    start: "[Jul 2021]"
+    end: "[Dec 2022]"
+    bullets:
+      - "Handled L1/L2 cloud support tickets for EC2, S3 and RDS within SLA, using CloudWatch, Jira and ServiceNow."
+      - "Wrote Bash and Python scripts for log rotation, disk cleanup and health checks on [100+] Linux servers."
+      - "Set up CloudWatch dashboards and SNS alerting for production services, and documented runbooks for the on-call team."
+      - "Helped migrate [15] on-premises applications to AWS, including AMI builds, security groups and DNS cutover with Route 53."
+
+projects:
+  - name: "AI Ops Chatbot for AWS"
+    tech: "Amazon Bedrock, Lambda, API Gateway, DynamoDB, Python"
+    bullets:
+      - "Chat assistant that answers questions about account resources and costs by calling AWS APIs as tools, with answers grounded in internal runbooks (RAG)."
+  - name: "Serverless Data Lake Reporting"
+    tech: "S3, AWS Glue (crawlers and ETL jobs), Athena, QuickSight"
+    bullets:
+      - "Partitioned Parquet data lake for application logs; Glue jobs transform raw JSON and QuickSight shows usage and error trends."
+  - name: "Self-healing EC2 Automation"
+    tech: "CloudWatch, EventBridge, SSM Automation, Lambda"
+    bullets:
+      - "Detects failed status checks and high disk usage, then runs SSM documents to remediate and notify the team on Slack."
+
+certifications:
+  - name: "AWS Certified Cloud Practitioner (CLF-C02)"
+    issuer: "Amazon Web Services"
+    year: "[2023]"
+  - name: "AWS Certified AI Practitioner (AIF-C01)"
+    issuer: "Amazon Web Services"
+    year: "[2025]"
+
+education:
+  - degree: "B.Tech in Computer Science"
+    institution: "[Your University]"
+    year: "[2021]"
+    details: ""

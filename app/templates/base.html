@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}JobPilot{% endblock %} · JobPilot</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{% set path = request.url.path %}
+<header>
+  <a class="brand" href="/">JobPilot</a>
+  <nav>
+    <a href="/jobs" class="{{ 'on' if path.startswith('/jobs') }}">Job feed<span class="pill">{{ counts.feed }}</span></a>
+    <a href="/queue" class="{{ 'on' if path.startswith('/queue') }}">Review queue<span class="pill">{{ counts.queue }}</span></a>
+    <a href="/tracker" class="{{ 'on' if path.startswith('/tracker') }}">Applied jobs<span class="pill">{{ counts.tracked }}</span></a>
+    <a href="/profile" class="{{ 'on' if path.startswith('/profile') }}">Master profile</a>
+    <a href="/settings" class="{{ 'on' if path.startswith('/settings') or path.startswith('/runs') }}">Settings</a>
+  </nav>
+  {% if counts.running %}
+  <a class="running" href="/runs/{{ counts.running.id }}">⏳ {{ counts.running.kind }} running…</a>
+  {% endif %}
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<script>
+  // Select-all checkboxes for bulk actions.
+  document.querySelectorAll('[data-check-all]').forEach(box => box.addEventListener('change', () => {
+    document.querySelectorAll('input[name=ids]').forEach(c => c.checked = box.checked);
+  }));
+  // Prevent double submits on slow actions.
+  document.querySelectorAll('form[method=post]').forEach(f => f.addEventListener('submit', ev => {
+    setTimeout(() => { if (!ev.defaultPrevented) f.querySelectorAll('button').forEach(b => b.disabled = true); }, 0);
+  }));
+</script>
+</body>
+</html>

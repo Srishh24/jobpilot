@@ -1,0 +1,69 @@
+# Search preferences. Edit on the Profile page.
+
+# Each role is searched in each location (one API request per pair per source).
+target_roles:
+  - CloudOps Engineer
+  - AWS Cloud Engineer
+  - DevOps Engineer
+  - Cloud Automation Engineer
+  - AI Automation Engineer
+  - AWS Data Engineer
+
+search_locations:
+  - Noida
+  - Gurugram
+  - Delhi NCR
+
+# A job is kept only if its location contains one of these words (case-insensitive),
+# or if it is remote within India.
+location_keywords: [noida, greater noida, ghaziabad, gurgaon, gurugram, delhi, new delhi, ncr, faridabad]
+include_remote_india: true
+
+# Only jobs posted within this window: today, 3days, week, month
+date_posted: week
+
+# Skip jobs whose title contains any of these words.
+exclude_title_keywords: [director, head of, principal, vice president, vp, intern, sales]
+
+# Keyword score (0-100, free, no AI) needed for a job to enter the feed.
+# Low on purpose: about 2 matching skills, or a related job title, is enough.
+min_keyword_score: 15
+
+# After AI analysis, jobs at or above this AI match score are tailored
+# automatically and placed in the review queue. Set to 101 to turn this off.
+auto_tailor_min_ai_score: 55
+
+# Safety cap on API requests per search run (JSearch free tier is ~200/month).
+max_requests_per_run: 18
+
+# Company career boards searched on every run. These are free public APIs, no key needed.
+# Add any company that uses Greenhouse, Lever or Ashby; the slug is the part of its
+# jobs URL after the host, e.g. jobs.lever.co/paytm -> lever / paytm,
+# job-boards.greenhouse.io/mongodb -> greenhouse / mongodb, jobs.ashbyhq.com/sarvam -> ashby / sarvam.
+company_boards:
+  - {ats: lever, slug: paytm, name: Paytm}
+  - {ats: lever, slug: meesho, name: Meesho}
+  - {ats: greenhouse, slug: mongodb, name: MongoDB}
+  - {ats: greenhouse, slug: agoda, name: Agoda}
+  - {ats: greenhouse, slug: pubmatic, name: PubMatic}
+  - {ats: greenhouse, slug: airbnb, name: Airbnb}
+  - {ats: greenhouse, slug: zscaler, name: Zscaler}
+  - {ats: greenhouse, slug: inmobi, name: InMobi}
+  - {ats: greenhouse, slug: rubrik, name: Rubrik}
+  - {ats: greenhouse, slug: okta, name: Okta}
+  - {ats: greenhouse, slug: newrelic, name: New Relic}
+  - {ats: greenhouse, slug: elastic, name: Elastic}
+  - {ats: greenhouse, slug: databricks, name: Databricks}
+  - {ats: ashby, slug: sarvam, name: Sarvam AI}
+  - {ats: ashby, slug: openai, name: OpenAI}
+  - {ats: ashby, slug: snowflake, name: Snowflake}
+
+# Answers that autofill types into application forms. A form field is filled when its
+# label contains the key (case-insensitive). Dropdowns, radio buttons and captchas are
+# left for you.
+application_answers:
+  notice period: "[30 days]"
+  current ctc: "[X LPA]"
+  expected ctc: "[Y LPA]"
+  total experience: "[3]"
+  years of experience: "[3]"

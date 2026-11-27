@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_macros.html" import score, tags, status as st %}
+{% block title %}Applied jobs{% endblock %}
+{% block content %}
+<h1>Applied jobs</h1>
+<p class="sub">Every application you sent, with what the job asked for and the resume you used.</p>
+
+<div class="stats">
+  <a class="stat {{ 'on' if not status }}" href="/tracker"><b>{{ counts.tracked }}</b>All</a>
+  {% for s in statuses %}
+  <a class="stat {{ 'on' if status == s }}" href="/tracker?status={{ s }}"><b>{{ by_status.get(s, 0) }}</b>{{ s.replace('_', ' ')|capitalize }}</a>
+  {% endfor %}
+</div>
+
+<form method="get" class="row" style="margin-bottom:12px">
+  <input type="hidden" name="status" value="{{ status }}">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search title or company" style="max-width:340px">
+  <button>Search</button>
+</form>
+
+<table>
+  <tr><th>Applied</th><th>Job</th><th>Status</th><th>Match</th><th>Key requirements</th><th>Experience</th><th>Via</th><th>Resume</th></tr>
+  {% for a, j in rows %}
+  {% set an = j.analysis or {} %}
+  <tr>
+    <td class="small">{{ (a.applied_at|local).strftime('%d %b %Y') if a.applied_at else '–' }}</td>
+    <td><a href="/tracker/{{ a.id }}"><b>{{ j.title }}</b></a><br><span class="muted">{{ j.company }} · {{ j.location }}</span></td>
+    <td>{{ st(a.status) }}</td>
+    <td>{{ score(j.ai_score) }}</td>
+    <td class="small">{{ tags((an.required_skills or j.matched_skills)[:6]) }}</td>
+    <td class="small">{{ an.experience_required or '–' }}</td>
+    <td class="small">{{ '✉️ ' ~ a.apply_target if a.channel == 'email' else (j.publisher or 'website') }}</td>
+    <td><a href="/applications/{{ a.id }}/resume.pdf" target="_blank">PDF</a></td>
+  </tr>
+  {% else %}
+  <tr><td colspan="8" class="muted">No applications yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

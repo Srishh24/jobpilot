@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Run #{{ run.id }}{% endblock %}
+{% block content %}
+{% if run.status == 'running' %}<meta http-equiv="refresh" content="3">{% endif %}
+<h1>{{ run.kind|capitalize }} run #{{ run.id }}</h1>
+<p class="sub">Started {{ (run.started_at|local).strftime('%d %b %H:%M:%S') }} ·
+  {% if run.status == 'running' %}⏳ running (page refreshes every 3 s)
+  {% elif run.status == 'done' %}✅ finished {{ (run.finished_at|local).strftime('%H:%M:%S') }}
+  {% else %}❌ failed{% endif %}</p>
+<pre class="log">{{ run.message or 'Starting…' }}</pre>
+{% if run.status != 'running' %}
+<div class="row"><a class="btn primary" href="/queue">Go to review queue</a><a class="btn" href="/jobs">Go to job feed</a></div>
+{% endif %}
+{% endblock %}
