@@ -1,0 +1,152 @@
+// Things the app does with jobs and applications (AI scoring, tailoring, status changes).
+
+import { aiEnabled, aiLabel, analyze, refine, tailor } from "./ai.js";
+import { store } from "./store.js";
+import { activity } from "./ui.js";
+import { toast, uid } from "./util.js";
+
+export const TRACKED = ["applied", "interview", "offer", "rejected", "no_response", "withdrawn"];
+export const appFor = (jobId) => Object.values(store.apps).find((a) => a.job_id === jobId);
+
+const listeners = new Set();
+/** Views subscribe to re-render parts of the page when data changes. */
+export const onChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+export const changed = (what) => listeners.forEach((fn) => { try { fn(what); } catch (e) { console.error(e); } });
+
+export function applyTarget(job, analysis) {
+  const email = job.apply_email || analysis?.apply_email;
+  if (email) return { channel: "email", target: email };
+  const direct = (job.apply || []).find((o) => o.direct)?.link;
+  return { channel: "assisted", target: direct || job.url || (job.apply || [])[0]?.link || "" };
+}
+
+function needResume() {
+  if (store.profile) return false;
+  toast("Create your master resume first.", "warn");
+  location.hash = "#/resume";
+  return true;
+}
+
+const scoring = new Set();
+/** Score jobs with the AI in the background (AI picks). Returns when all are done. */
+export async function scoreJobs(jobs, { quiet = false } = {}) {
+  const s = store.settings, resume = store.profile;
+  if (!resume || !aiEnabled(s)) return;
+  const todo = jobs.filter((j) => !scoring.has(j.id));
+  if (!todo.length) return;
+  todo.forEach((j) => scoring.add(j.id));
+  const act = quiet ? null : activity(`Scoring ${todo.length} job${todo.length > 1 ? "s" : ""} for you`);
+  let done = 0;
+  try {
+    for (const j of todo) {
+      act?.step(`Reading “${j.title}” at ${j.company}…`);
+      try {
+        const a = await analyze(resume, j, s, { onThought: act ? (t) => act.thought(t) : undefined });
+        store.setJobState(j.id, { analysis: a, ai_score: a.match_score, error: "", ...(store.jobState[j.id]?.status === "skipped" ? {} : { status: "analyzed" }) });
+        changed({ job: j.id });
+      } catch (e) {
+        if (e.kind === "quota" || e.kind === "key") { act?.fail(e.message); if (quiet) toast(e.message, "warn", 8000); return; }
+        store.setJobState(j.id, { error: e.message });
+      }
+      act?.progress(++done / todo.length);
+    }
+    act?.done(`Scored ${done} job${done > 1 ? "s" : ""}.`);
+  } finally { todo.forEach((j) => scoring.delete(j.id)); }
+}
+
+/** Tailor one job: analyse (if needed), tailor, save as a draft application. Returns the app id. */
+export async function tailorJob(job, { open = true } = {}) {
+  if (needResume()) return null;
+  const s = store.settings, resume = store.profile, ai = aiEnabled(s);
+  const existing = appFor(job.id);
+  if (existing && existing.status !== "draft") { location.hash = `#/app/${existing.id}`; return existing.id; }
+  const act = activity(`Tailoring for ${job.company || job.title}`, { cancellable: ai });
+  try {
+    let st = store.jobState[job.id] || {};
+    let analysis = st.analysis;
+    if (!analysis || (ai && analysis.keyword_only)) {
+      act.step(ai ? "Reading the job description and comparing it with your resume…" : "Matching your skills to the job…");
+      analysis = await analyze(resume, job, s, { onThought: (t) => act.thought(t), signal: act.signal });
+      store.setJobState(job.id, { analysis, ai_score: ai ? analysis.match_score : null, status: "analyzed", error: "" });
+    }
+    act.progress(0.35);
+    act.step(ai ? `Rewriting your resume for this role (${aiLabel(s)})…` : "Reordering your resume around the job's skills…");
+    const res = await tailor(resume, job, analysis, s, {
+      onThought: (t) => act.thought(t), onStatus: (m) => act.step(m), signal: act.signal,
+      onText: (_d, all) => act.progress(Math.min(0.95, 0.35 + all.length / 9000)),
+    });
+    const { channel, target } = applyTarget(job, analysis);
+    const now = new Date().toISOString();
+    const app = { id: existing?.id || uid(), job_id: job.id, job: { ...job }, analysis, ai_score: ai ? analysis.match_score : null,
+      resume: res.resume, added_skills: res.added, cover_letter: res.cover_letter, email_subject: res.email_subject, model: res.model,
+      channel, apply_target: target, status: "draft", notes: existing?.notes || "", history: existing?.history || [],
+      chat: existing?.chat || [], created_at: existing?.created_at || now, updated_at: now, applied_at: null };
+    store.saveApp(app);
+    store.setJobState(job.id, { status: "queued", error: "" });
+    changed({ app: app.id });
+    act.done(ai ? `Resume rewritten · ${res.added.length} skill${res.added.length === 1 ? "" : "s"} added to prepare` : "Resume ready (keyword mode)",
+      `#/app/${app.id}`, "Open application");
+    if (open && location.hash.includes(job.id)) location.hash = `#/app/${app.id}`;
+    return app.id;
+  } catch (e) {
+    if (e.name === "AbortError") { act.fail("Stopped."); return null; }
+    act.fail(e.message);
+    store.setJobState(job.id, { error: e.message });
+    changed({ job: job.id });
+    return null;
+  }
+}
+
+export async function tailorMany(jobs) {
+  for (const j of jobs) await tailorJob(j, { open: false });
+}
+
+/** Revise a draft with an instruction. */
+export async function refineApp(appId, instruction) {
+  const a = store.apps[appId], s = store.settings;
+  if (!a || !store.profile) return false;
+  if (!aiEnabled(s)) { toast("Connect a free Gemini key in Settings to refine with AI.", "warn"); return false; }
+  const act = activity(`Refining: “${instruction.slice(0, 50)}”`, { cancellable: true });
+  try {
+    act.step("Revising your resume…");
+    const res = await refine(store.profile, a, a.job, instruction, s, { onThought: (t) => act.thought(t), onStatus: (m) => act.step(m), signal: act.signal });
+    const prev = { resume: a.resume, cover_letter: a.cover_letter, added_skills: a.added_skills, model: a.model, at: a.updated_at };
+    store.saveApp({ ...a, resume: res.resume, added_skills: res.added, cover_letter: res.cover_letter || a.cover_letter,
+      email_subject: res.email_subject || a.email_subject, model: res.model, updated_at: new Date().toISOString(),
+      history: [...(a.history || []), { instruction, ...prev }].slice(-5) });
+    changed({ app: appId });
+    act.done("Done. Your resume was updated.");
+    return true;
+  } catch (e) {
+    act.fail(e.name === "AbortError" ? "Stopped." : e.message);
+    return false;
+  }
+}
+
+export function undoRefine(appId) {
+  const a = store.apps[appId];
+  const last = a?.history?.at(-1);
+  if (!last) return;
+  store.saveApp({ ...a, resume: last.resume, cover_letter: last.cover_letter, added_skills: last.added_skills, model: last.model,
+    updated_at: new Date().toISOString(), history: a.history.slice(0, -1) });
+  changed({ app: appId });
+}
+
+export function setStatus(appId, status) {
+  const a = store.apps[appId];
+  if (!a) return;
+  const now = new Date().toISOString();
+  const next = { ...a, status, updated_at: now };
+  if (status !== "draft" && !a.applied_at) next.applied_at = now;
+  store.saveApp(next);
+  store.setJobState(a.job_id, { status: status === "draft" ? "queued" : "applied" });
+  changed({ app: appId });
+}
+
+export function discard(appId) {
+  const a = store.apps[appId];
+  if (!a) return;
+  store.deleteApp(appId);
+  store.setJobState(a.job_id, { status: "skipped" });
+  changed({ app: appId });
+}

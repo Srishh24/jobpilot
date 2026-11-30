@@ -1,38 +1,12 @@
-// Claude calls, made directly from the browser with the user's own API key.
-// Without a key, simple keyword fallbacks keep the app usable.
+// AI steps for JobPilot (analysis, tailoring, refining, coaching, resume building).
+// They run on whichever provider is connected (see llm.js); without one, keyword fallbacks keep the app usable.
 
 import { JOB_ANALYSIS, RESUME, TAILOR_RESULT } from "./schemas.js";
 import { ALIASES, allSkills, keywordMatch, missingSkills, pattern } from "./match.js";
+import { aiStatus, generate } from "./llm.js";
 
-const API = "https://api.anthropic.com/v1/messages";
-const VERSION = "2026-10-21";
-
-export const aiEnabled = (settings) => Boolean(settings.anthropicKey);
-
-async function call(settings, { model, system, user, schema, maxTokens = 8000, effort }) {
-  const body = { model, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }],
-    output_config: { format: { type: "json_schema", schema }, ...(effort ? { effort } : {}) } };
-  let res;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    res = await fetch(API, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": settings.anthropicKey, "anthropic-version": VERSION,
-        "anthropic-dangerous-direct-browser-access": "true" },
-      body: JSON.stringify(body),
-    });
-    if (![429, 500, 502, 503, 529].includes(res.status)) break;
-    await new Promise((r) => setTimeout(r, (Number(res.headers.get("retry-after")) || 2 ** attempt * 3) * 1000));
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const msg = data?.error?.message || res.statusText;
-    if (res.status === 401) throw new Error("Claude API key was rejected. Check it in Settings.");
-    throw new Error(`Claude API error ${res.status}: ${msg}`);
-  }
-  const text = (data.content || []).find((c) => c.type === "text")?.text;
-  if (!text) throw new Error(`Claude returned no answer (stop_reason=${data.stop_reason})`);
-  return JSON.parse(text);
-}
+export const aiEnabled = (settings) => aiStatus(settings).on;
+export const aiLabel = (settings, tier = "smart") => { const st = aiStatus(settings); return st.on ? (tier === "fast" ? st.fast : st.smart) : "keyword mode"; };
 
 const jobBlock = (j) => `<job>\nTitle: ${j.title}\nCompany: ${j.company}\nLocation: ${j.location}\n\n${(j.description || "").slice(0, 30000)}\n</job>`;
 const resumeBlock = (r) => `<master_resume>\n${JSON.stringify(r, null, 1)}\n</master_resume>`;
@@ -47,7 +21,7 @@ only partly match, but score senior roles that ask for far more experience than 
 For apply_email, copy an address only if the JD text itself asks for resumes or applications to be
 sent there; otherwise return an empty string.`;
 
-export async function analyze(resume, job, settings) {
+export async function analyze(resume, job, settings, cb = {}) {
   if (!aiEnabled(settings)) {
     const { score, matched } = keywordMatch(resume, settings, job.title, job.description);
     const missing = missingSkills(resume, job.title, job.description);
@@ -55,10 +29,12 @@ export async function analyze(resume, job, settings) {
       seniority: "unknown", salary: "", apply_email: "", match_score: score, match_reasons: `${matched.length} of your skills appear in the JD.`,
       missing_skills: missing, keyword_only: true };
   }
-  const a = await call(settings, { model: settings.analyzeModel, system: ANALYZE_SYSTEM, user: `${resumeBlock(resume)}\n\n${jobBlock(job)}`,
-    schema: JOB_ANALYSIS, maxTokens: 4000, effort: "low" });
-  a.match_score = Math.max(0, Math.min(100, Math.round(a.match_score)));
-  if (a.apply_email && !(job.description || "").toLowerCase().includes(a.apply_email.toLowerCase())) a.apply_email = "";
+  const a = await generate(settings, { tier: "fast", system: ANALYZE_SYSTEM, input: `${resumeBlock(resume)}\n\n${jobBlock(job)}`,
+    schema: JOB_ANALYSIS, maxTokens: 4000, ...cb });
+  a.match_score = Math.max(0, Math.min(100, Math.round(Number(a.match_score) || 0)));
+  for (const k of ["required_skills", "nice_to_have", "missing_skills"]) a[k] = Array.isArray(a[k]) ? a[k] : [];
+  if (a.apply_email && !(job.description || "").toLowerCase().includes(String(a.apply_email).toLowerCase())) a.apply_email = "";
+  a.model = aiLabel(settings, "fast");
   return a;
 }
 
@@ -180,20 +156,58 @@ function fallbackTailor(resume, job, analysis, settings = {}) {
     email_subject: `Application for ${role} - ${resume.name}` };
 }
 
-/** Returns {resume, added, cover_letter, email_subject, model}. */
-export async function tailor(resume, job, analysis, settings) {
-  let t;
-  if (aiEnabled(settings)) {
-    t = await call(settings, { model: settings.tailorModel, system: TAILOR_SYSTEM, maxTokens: 16000, schema: TAILOR_RESULT,
-      user: `${resumeBlock(resume)}\n\n${jobBlock(job)}\n\n<analysis>\n${JSON.stringify(analysis || {}, null, 1)}\n</analysis>` });
-  } else {
-    t = fallbackTailor(resume, job, analysis, settings);
-  }
-  const tailored = mergeTailored(resume, t);
+function finish(master, t, model, keepProjects = false) {
+  const tailored = mergeTailored(master, t);
   // Keyword mode reorders projects by relevance; they are copied whole from the master, so use them as-is.
-  if (!aiEnabled(settings)) tailored.projects = structuredClone(t.projects);
-  return { resume: tailored, added: addedSkills(resume, tailored, t.added_skills), cover_letter: (t.cover_letter || "").trim(),
-    email_subject: (t.email_subject || "").trim(), model: aiEnabled(settings) ? settings.tailorModel : "keyword mode" };
+  if (keepProjects) tailored.projects = structuredClone(t.projects);
+  return { resume: tailored, added: addedSkills(master, tailored, t.added_skills || []), cover_letter: (t.cover_letter || "").trim(),
+    email_subject: (t.email_subject || "").trim(), model };
+}
+
+/** Returns {resume, added, cover_letter, email_subject, model}. cb: {onThought, onStatus, signal}. */
+export async function tailor(resume, job, analysis, settings, cb = {}) {
+  if (!aiEnabled(settings)) return finish(resume, fallbackTailor(resume, job, analysis, settings), "keyword mode", true);
+  const t = await generate(settings, { tier: "smart", system: TAILOR_SYSTEM, maxTokens: 16000, schema: TAILOR_RESULT, ...cb,
+    input: `${resumeBlock(resume)}\n\n${jobBlock(job)}\n\n<analysis>\n${JSON.stringify(analysis || {}, null, 1)}\n</analysis>` });
+  return finish(resume, t, aiLabel(settings));
+}
+
+const REFINE_SYSTEM = `${TAILOR_SYSTEM}
+
+You are now REVISING an already tailored resume. Apply the candidate's instruction to the current version.
+Change only what the instruction asks for and keep everything else as it is. The same rules still apply.`;
+
+/** Revise the current tailored resume with a free-form instruction ("make it more senior", "focus on Terraform"…). */
+export async function refine(master, app, job, instruction, settings, cb = {}) {
+  const current = { headline: app.resume.headline, summary: app.resume.summary, skills: app.resume.skills,
+    experience: app.resume.experience.map((e) => ({ company: e.company, bullets: e.bullets })),
+    projects: (app.resume.projects || []).map((p) => ({ name: p.name, tech: p.tech, bullets: p.bullets })),
+    cover_letter: app.cover_letter, email_subject: app.email_subject };
+  const t = await generate(settings, { tier: "smart", system: REFINE_SYSTEM, maxTokens: 16000, schema: TAILOR_RESULT, ...cb,
+    input: `${resumeBlock(master)}\n\n${jobBlock(job)}\n\n<current_tailored_version>\n${JSON.stringify(current, null, 1)}\n</current_tailored_version>\n\n<instruction>\n${instruction}\n</instruction>` });
+  return finish(master, t, aiLabel(settings));
+}
+
+// ---- coach (free-form, streamed) ------------------------------------------------
+
+const COACH_SYSTEM = `You are JobPilot, a friendly, practical career coach for job seekers in India.
+You know the candidate's master resume and, when given, one specific job. Be concrete and specific to
+THIS candidate and THIS job; never generic. Use short paragraphs, bullet points and **bold** key terms.
+Keep answers under 350 words unless asked for more. Never invent facts about the candidate's past.`;
+
+export const COACH_PRESETS = [
+  ["fit", "💡 Why am I a fit?", "In 5 bullets, explain why I'm a strong fit for this job and the 2 biggest gaps I should address."],
+  ["questions", "🎤 Interview questions", "List the 8 interview questions I'm most likely to get for this job, each with a 2-3 line model answer based on my resume."],
+  ["plan", "📚 7-day prep plan", "Make a 7-day study plan to prepare for this job's interview, focused on the skills I lack or that were added to my resume. Include free resources."],
+  ["message", "✉️ Message the recruiter", "Write a short LinkedIn connection note (under 300 characters) and a follow-up message to the recruiter or hiring manager for this job."],
+  ["salary", "💰 Salary & negotiation", "Give a realistic salary range in India for this role and my experience, and 4 negotiation tips."],
+];
+
+export async function coach(settings, { resume, job, history = [], message, onText, onThought, onStatus, signal }) {
+  const convo = history.slice(-8).map((m) => `${m.role === "user" ? "Candidate" : "Coach"}: ${m.text}`).join("\n\n");
+  const input = `${resumeBlock(resume)}\n\n${job ? jobBlock({ ...job, description: (job.description || "").slice(0, 15000) }) : ""}` +
+    `${convo ? `\n\n<conversation_so_far>\n${convo}\n</conversation_so_far>` : ""}\n\nCandidate: ${message}`;
+  return generate(settings, { tier: "smart", system: COACH_SYSTEM, input, maxTokens: 4000, onText, onThought, onStatus, signal });
 }
 
 // ---- resume builder -----------------------------------------------------------
@@ -216,14 +230,24 @@ const PARSE_SYSTEM = `Convert the candidate's existing resume text into the JSON
 exactly; fix only obvious typos and split run-together bullets. Group skills into clear categories. Put anything
 that does not fit (awards, languages) into the summary or a project. Leave fields empty when absent.`;
 
-export async function buildResume(notes, settings) {
-  return call(settings, { model: settings.tailorModel, system: BUILD_SYSTEM, user: `<candidate_notes>\n${notes}\n</candidate_notes>`,
-    schema: RESUME, maxTokens: 16000 });
+export async function buildResume(notes, settings, cb = {}) {
+  return generate(settings, { tier: "smart", system: BUILD_SYSTEM, input: `<candidate_notes>\n${notes}\n</candidate_notes>`,
+    schema: RESUME, maxTokens: 16000, ...cb });
 }
 
-export async function parseResume(text, settings) {
-  return call(settings, { model: settings.analyzeModel, system: PARSE_SYSTEM, user: `<resume_text>\n${text.slice(0, 60000)}\n</resume_text>`,
-    schema: RESUME, maxTokens: 16000 });
+export async function parseResume(text, settings, cb = {}) {
+  return generate(settings, { tier: "smart", system: PARSE_SYSTEM, input: `<resume_text>\n${text.slice(0, 60000)}\n</resume_text>`,
+    schema: RESUME, maxTokens: 16000, ...cb });
+}
+
+const IMPROVE_SYSTEM = `You review a candidate's MASTER resume (the full list of what they can do, later tailored per job).
+Give 3 to 6 specific, actionable suggestions to make it stronger for the roles they target: missing skills that
+are standard for those roles, weak or vague bullets (quote them and propose a rewrite), missing metrics, and
+[placeholders] they still need to fill. Be concise. Use bullet points and **bold**.`;
+
+export async function reviewResume(resume, settings, cb = {}) {
+  return generate(settings, { tier: "smart", system: IMPROVE_SYSTEM, input: `${resumeBlock(resume)}\n\nTarget roles: ${(settings.targetRoles || []).join(", ")}`,
+    maxTokens: 3000, ...cb });
 }
 
 /** No-AI starter resume from the quick-start form. */

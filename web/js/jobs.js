@@ -20,7 +20,7 @@ async function loadRegion(id) {
   let jobs = [];
   try {
     const r = await fetch(`data/jobs-${encodeURIComponent(id)}.json`, { cache: "no-cache" });
-    if (r.ok) jobs = await r.json();
+    if (r.ok) jobs = (await r.json()).map((j) => ({ ...j, location: String(j.location || "").replace(/\s*,(\s*,)+/g, ",").replace(/^[\s,]+|[\s,]+$/g, "") }));
   } catch { /* region file missing */ }
   regionCache.set(id, jobs);
   return jobs;

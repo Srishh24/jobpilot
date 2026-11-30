@@ -15,10 +15,9 @@ Finds jobs across company career sites and job portals, scores them against your
 ## For people using the site
 
 1. **My resume:** type your skills and experience (or paste your existing resume, or load the sample). With a Claude key the AI writes the full master resume.
-2. **Settings:** pick your cities, optionally add a [Claude API key](https://platform.claude.com/settings/keys) (about ₹0.1 to score a job, ₹4 to tailor a resume) and a [JSearch key](https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch) for live searches of any role and city.
-3. **Job feed:** jobs refresh on their own. KW = free keyword score from your skills; AI = Claude's fit score. Select jobs, press **Tailor & queue**.
-4. **Review queue:** check the tailored PDF and cover letter, then apply: a prefilled Gmail draft for email jobs, or the apply page for portals. Press **I applied**.
-5. **Applied jobs:** status, notes, requirements, the exact resume sent, and the skills to prepare.
+2. **Settings → AI:** connect a free [Google Gemini key](https://aistudio.google.com/apikey) (or a paid Claude key). The AI scores your best matches, rewrites your resume per job, refines it on request, writes cover letters and coaches you for interviews, showing its thinking live. Pick your cities there too.
+3. **Discover:** jobs refresh on their own. Click one to see the AI's fit analysis, then **Tailor my resume for this job**.
+4. **Applications:** each one has Resume (see what the AI changed, refine it, download), Cover letter, Apply (Gmail draft or apply page) and Prepare with AI. The board tracks Ready → Applied → Interview → Offer.
 
 Export a backup from Settings now and then; clearing browser data deletes your applications.
 

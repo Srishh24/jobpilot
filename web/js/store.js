@@ -4,16 +4,17 @@
 const P = "jobpilot.";
 
 const DEFAULT_SETTINGS = {
+  provider: "auto",          // auto | gemini | claude | none
+  geminiKey: "",
   anthropicKey: "",
-  analyzeModel: "claude-haiku-5-5",
-  tailorModel: "claude-sonnet-5-5",
+  geminiFast: "", geminiSmart: "", claudeFast: "", claudeSmart: "",   // blank = provider default
   rapidapiKey: "",
   regions: ["ncr", "remote"],
   targetRoles: ["CloudOps Engineer", "AWS Cloud Engineer", "DevOps Engineer", "Cloud Automation Engineer", "AI Automation Engineer", "AWS Data Engineer"],
   excludeTitle: ["director", "head of", "principal", "vice president", "vp", "intern", "sales"],
   minKeyword: 15,
   postedWithinDays: 30,
-  autoTailorScore: 55,
+  autoPicks: true,            // let the AI score your best keyword matches automatically
 };
 
 function read(key, fallback) {
@@ -23,14 +24,29 @@ function read(key, fallback) {
 function write(key, value) {
   try { localStorage.setItem(P + key, JSON.stringify(value)); }
   catch (e) {
-    alert("Your browser storage is full. Export a backup in Settings, then delete old applications or skipped jobs.");
+    alert("Your browser storage is full. Export a backup in Settings, then delete old applications.");
     throw e;
   }
 }
 
+function migrateSettings(s) {
+  // v1 stored Claude model names as analyzeModel / tailorModel
+  if (s.analyzeModel && !s.claudeFast) s.claudeFast = s.analyzeModel === "claude-haiku-5-5" ? "" : s.analyzeModel;
+  if (s.tailorModel && !s.claudeSmart) s.claudeSmart = s.tailorModel === "claude-sonnet-5-5" ? "" : s.tailorModel;
+  delete s.analyzeModel; delete s.tailorModel; delete s.autoTailorScore;
+  return s;
+}
+
+// The previous visit time, captured once per page load ("new since your last visit").
+const PREV_VISIT = read("lastvisit", null);
+write("lastvisit", new Date().toISOString());
+
 export const store = {
-  get settings() { return { ...DEFAULT_SETTINGS, ...read("settings", {}) }; },
+  prevVisit: PREV_VISIT,
+
+  get settings() { return { ...DEFAULT_SETTINGS, ...migrateSettings(read("settings", {})) }; },
   saveSettings(s) { write("settings", s); },
+  patchSettings(p) { this.saveSettings({ ...this.settings, ...p }); },
 
   get profile() { return read("profile", null); },          // master resume (schema: Resume)
   saveProfile(p) { write("profile", p); },
@@ -47,13 +63,14 @@ export const store = {
   deleteApp(id) { const all = this.apps; delete all[id]; write("apps", all); },
 
   exportAll() {
-    return { version: 1, exported_at: new Date().toISOString(), settings: { ...this.settings, anthropicKey: "", rapidapiKey: "" },
+    return { version: 1, exported_at: new Date().toISOString(),
+      settings: { ...this.settings, anthropicKey: "", geminiKey: "", rapidapiKey: "" },
       profile: this.profile, jobstate: this.jobState, extrajobs: this.extraJobs, apps: this.apps };
   },
   importAll(data) {
     if (!data || data.version !== 1) throw new Error("Not a JobPilot backup file.");
     const keep = this.settings;
-    write("settings", { ...data.settings, anthropicKey: keep.anthropicKey, rapidapiKey: keep.rapidapiKey });
+    write("settings", { ...migrateSettings({ ...(data.settings || {}) }), anthropicKey: keep.anthropicKey, geminiKey: keep.geminiKey, rapidapiKey: keep.rapidapiKey });
     if (data.profile) write("profile", data.profile);
     write("jobstate", data.jobstate || {});
     write("extrajobs", data.extrajobs || []);

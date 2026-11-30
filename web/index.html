@@ -3,27 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.anthropic.com https://jsearch.p.rapidapi.com; img-src 'self' data: blob:; frame-src blob:; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.anthropic.com https://generativelanguage.googleapis.com https://jsearch.p.rapidapi.com; img-src 'self' data: blob:; frame-src blob:; object-src 'none'; base-uri 'none'">
   <meta name="referrer" content="no-referrer">
-  <title>JobPilot · AI job applications</title>
-  <meta name="description" content="Find jobs across company career sites and job portals, tailor your resume with AI, and track every application.">
+  <title>JobPilot · your AI job-search copilot</title>
+  <meta name="description" content="Find jobs across career sites and portals, let AI tailor your resume for each one, prepare for interviews and track every application.">
   <link rel="stylesheet" href="style.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🧭%3C/text%3E%3C/svg%3E">
 </head>
 <body>
-<header>
+<header id="top">
+  <button id="menu" aria-label="Menu">☰</button>
   <a class="brand" href="#/">🧭 JobPilot</a>
-  <nav>
-    <a href="#/jobs" data-nav="jobs">Job feed</a>
-    <a href="#/queue" data-nav="queue">Review queue <span class="pill" id="n-queue">0</span></a>
-    <a href="#/tracker" data-nav="tracker">Applied jobs <span class="pill" id="n-tracked">0</span></a>
-    <a href="#/resume" data-nav="resume">My resume</a>
-    <a href="#/settings" data-nav="settings">Settings</a>
-    <a href="#/help" data-nav="help">Help</a>
-  </nav>
 </header>
-<div id="task" hidden></div>
-<main id="app"><p class="muted">Loading…</p></main>
+<aside id="side">
+  <a class="brand" href="#/">🧭 JobPilot <small>AI job copilot</small></a>
+  <nav>
+    <a href="#/" data-nav="home"><span class="ic">🏠</span>Home</a>
+    <a href="#/discover" data-nav="discover"><span class="ic">🔎</span>Discover jobs</a>
+    <a href="#/apps" data-nav="apps"><span class="ic">📋</span>Applications <span class="count" id="n-apps"></span></a>
+    <a href="#/resume" data-nav="resume"><span class="ic">📄</span>My resume</a>
+    <a href="#/settings" data-nav="settings"><span class="ic">⚙️</span>Settings</a>
+    <a href="#/help" data-nav="help"><span class="ic">❓</span>How it works</a>
+  </nav>
+  <div class="side-foot">
+    <a href="#/settings?focus=ai" id="ai-state" class="ai-state"></a>
+    <div class="small muted" id="who"></div>
+  </div>
+</aside>
+<main id="app"><div class="skeleton"></div><div class="skeleton short"></div></main>
 <noscript><main><p>JobPilot needs JavaScript.</p></main></noscript>
 <script src="vendor/pdfmake.min.js" defer></script>
 <script src="vendor/vfs_fonts.js" defer></script>
