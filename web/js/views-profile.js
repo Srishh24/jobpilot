@@ -10,6 +10,7 @@ import { SAMPLE_RESUME } from "./schemas.js";
 import { store } from "./store.js";
 import { activity, empty, ext, md } from "./ui.js";
 import { ACCEPT, fileToText } from "./fileimport.js";
+import { parseResumeText } from "./resumeparse.js";
 import { ago, download, html, slug, toast } from "./util.js";
 
 // ---- My resume -------------------------------------------------------------------
@@ -44,8 +45,8 @@ export function resumeView(q) {
         ${profile ? html`<span class="small danger">Replaces your current master resume.</span>` : ""}
         <button type="button" id="sample" class="link">or start from a sample CloudOps resume</button></p></form>`;
   } else if (tab === "import") {
-    body = html`${ai ? "" : html`<div class="callout">To turn an uploaded resume into your master resume, the AI has to read it.
-        <a href="#/settings?focus=ai">Connect a free one</a> (1 minute). You can still upload now and see the text.</div>`}
+    body = html`${ai ? "" : html`<div class="callout">No AI connected: JobPilot imports your resume by recognising its sections (summary, skills, experience…).
+        Check each section afterwards. <a href="#/settings?focus=ai">Connect a free AI</a> for a more accurate import.</div>`}
       <form id="import" class="card">
         <label class="drop" id="drop" for="resfile">
           <span class="drop-icon">📄</span>
@@ -56,7 +57,7 @@ export function resumeView(q) {
         <div id="filestatus" class="small"></div>
         <details id="textbox" ${profile ? "" : ""}><summary class="small">…or paste the text instead</summary>
           <textarea name="text" rows="14" class="prose" placeholder="Paste your resume text here"></textarea></details>
-        <p class="row"><button class="primary big" id="importbtn" ${ai ? "" : "disabled"}>✨ Import my resume</button>
+        <p class="row"><button class="primary big" id="importbtn">${ai ? "✨ Import my resume" : "Import my resume"}</button>
           ${profile ? html`<span class="small danger">Replaces your current master resume.</span>` : ""}</p></form>`;
   } else if (!profile) {
     body = html`<div class="card">${empty("📄", "No resume yet", "Build one from your skills, import your existing resume, or start from the sample.",
@@ -113,8 +114,12 @@ export function resumeView(q) {
           importForm.text.value = text;
           el.querySelector("#textbox").open = true;
           const words = text.split(/\s+/).length;
-          status.innerHTML = html`✅ Read <b>${file.name}</b> (${words} words). ${aiEnabled(store.settings) ? "Importing…" : "Connect an AI to turn it into your master resume."}`.s;
-          if (aiEnabled(store.settings)) importForm.requestSubmit();
+          if (store.profile) {
+            status.innerHTML = html`✅ Read <b>${file.name}</b> (${words} words). Press <b>Import my resume</b> to replace your current master resume with it.`.s;
+          } else {
+            status.innerHTML = html`✅ Read <b>${file.name}</b> (${words} words). Importing…`.s;
+            importForm.requestSubmit();
+          }
         } catch (e) {
           status.innerHTML = html`<span class="danger">❌ ${e.message}</span>`.s;
           el.querySelector("#textbox").open = true;
@@ -129,6 +134,17 @@ export function resumeView(q) {
       ev.preventDefault();
       const f = ev.target;
       if (f.text.value.trim().length < 60) { toast("Choose your resume file, or paste its text, first.", "warn"); return; }
+      if (!aiEnabled(store.settings)) {
+        const { resume, notes, headingsFound } = parseResumeText(f.text.value);
+        if (!headingsFound && !resume.skills.length) {
+          toast("Couldn't find the usual sections (Experience, Skills, Education…). Connect a free AI in Settings to import this resume.", "warn", 9000);
+          return;
+        }
+        const missing = notes.filter((n) => !n.startsWith("other"));
+        saved(resume, missing.length ? `Imported. Couldn't find: ${missing.join(", ")}. Please add them below.`
+          : "Imported. Check each section below; the AI importer is more accurate.");
+        return;
+      }
       busy(f, true);
       const act = activity("Importing your resume", { cancellable: true });
       act.step("Reading your resume…");
