@@ -1,6 +1,6 @@
 // JobPilot web app: hash-routed pages, all state in localStorage.
 
-import { aiEnabled, analyze, buildResume, parseResume, starterResume, tailor, addedSkills } from "./ai.js";
+import { aiEnabled, analyze, buildResume, chatPrompt, parseChatAnswer, parseResume, starterResume, tailor, addedSkills } from "./ai.js";
 import { clearScores, findJob, liveSearch, loadJobs, loadMeta, makeJob, score, visible } from "./jobs.js";
 import { resumeBlob } from "./pdf.js";
 import * as editor from "./resume-editor.js";
@@ -163,7 +163,8 @@ async function jobsView(q) {
       <div class="row"><a class="btn" href="#/add">+ Add a job by hand</a></div>
     </div>
     ${resume ? "" : needProfile()}
-    ${aiEnabled(s) ? "" : html`<div class="alert info">No Claude API key: the <b>AI</b> column stays empty and resumes are only reordered, not rewritten. Add a key in <a href="#/settings">Settings</a>.</div>`}
+    ${aiEnabled(s) ? "" : html`<div class="alert info">No Claude API key: the <b>AI</b> column stays empty and “Tailor &amp; queue” uses keyword mode (reorders and adds skills, no rewriting).
+      For a free full rewrite, use the ChatGPT/Gemini box on each application's review page, or add a key in <a href="#/settings">Settings</a>.</div>`}
     ${s.rapidapiKey ? html`<form id="live" class="card row">
         <b>Live search</b><span class="small muted">LinkedIn, Naukri, Indeed… via Google for Jobs, with your JSearch key (1 request each)</span>
         <input type="text" name="query" value="${(s.targetRoles[0] || "jobs")} jobs in ${meta.regions?.[regions[0]]?.name?.split(" (")[0] || "Delhi NCR"}" class="grow">
@@ -361,6 +362,22 @@ function reviewView(appId) {
       <button id="discard" class="danger">Discard</button></div>
     ${a.status !== "draft" ? html`<div class="alert info">Already applied. <a href="#/tracked/${a.id}">Open in tracker</a>.</div>` : ""}
     ${a.added_skills?.length ? html`<div class="alert info"><b>Skills added that are not in your master resume (prepare these before interviews):</b><br>${tags(a.added_skills, "add")}</div>` : ""}
+    ${a.model === "keyword mode" || a.model === "keyword fallback" ? html`<div class="alert warn"><b>Keyword mode:</b> this version reorders your skills, bullets and projects around the job,
+      updates the headline and summary, and adds the job's missing skills, but it does not rewrite your sentences.
+      For a full rewrite in the job's wording, use the <b>free AI chat</b> box below, or add a Claude key in <a href="#/settings">Settings</a>.</div>` : ""}
+    <details class="card" id="chatbox" ${a.model === "keyword mode" || a.model === "keyword fallback" ? "open" : ""}>
+      <summary><b>✨ Rewrite for free with ChatGPT, Gemini or Claude.ai</b> <span class="small muted">(no API key needed)</span></summary>
+      <ol class="steps">
+        <li><button type="button" id="copyprompt" class="btn primary">📋 Copy the prompt</button>
+          <span class="small muted">It contains your master resume and this job description.</span></li>
+        <li>Open a free AI chat, paste the prompt and send it:
+          ${ext("https://chatgpt.com/", "ChatGPT ↗", "btn")} ${ext("https://gemini.google.com/app", "Gemini ↗", "btn")} ${ext("https://claude.ai/new", "Claude.ai ↗", "btn")}</li>
+        <li>Copy the chat's whole answer and paste it here:
+          <textarea id="chatanswer" rows="6" placeholder='{ "headline": "…", "summary": "…", … }'></textarea></li>
+        <li><button type="button" id="applychat" class="btn primary">Use this answer</button>
+          <span class="small muted">Your employers, titles, dates, certifications and education always stay as in your master resume.</span></li>
+      </ol>
+    </details>
     <div class="card"><h2 class="m0">Apply</h2>
       ${a.channel === "email" ? html`<ol class="steps">
           <li><button id="dl" class="btn">⬇ Download tailored resume</button></li>
@@ -411,6 +428,25 @@ function reviewView(appId) {
     el.querySelector("#copy")?.addEventListener("click", async () => { await navigator.clipboard.writeText(store.apps[appId].cover_letter); toast("Cover letter copied.", "ok"); });
     el.querySelector("#applied")?.addEventListener("click", () => { markApplied(appId); location.hash = "#/queue"; });
     el.querySelector("#discard").addEventListener("click", () => { if (confirm("Discard this application?")) { discard(appId); location.hash = "#/queue"; } });
+    el.querySelector("#copyprompt").addEventListener("click", async () => {
+      const master = store.profile;
+      if (!master) { toast("Create your master resume first.", "warn"); return; }
+      const cur = store.apps[appId];
+      const text = chatPrompt(master, findJob(cur.job_id) || cur.job, cur.analysis);
+      try { await navigator.clipboard.writeText(text); toast("Prompt copied. Paste it into the chat.", "ok"); }
+      catch { el.querySelector("#chatanswer").value = text; toast("Couldn't copy automatically: the prompt is in the box below; copy it from there, then replace it with the answer.", "warn", 8000); }
+    });
+    el.querySelector("#applychat").addEventListener("click", () => {
+      const master = store.profile, cur = store.apps[appId];
+      if (!master) { toast("Create your master resume first.", "warn"); return; }
+      try {
+        const res = parseChatAnswer(el.querySelector("#chatanswer").value, master);
+        store.saveApp({ ...cur, resume: res.resume, added_skills: res.added, cover_letter: res.cover_letter || cur.cover_letter,
+          email_subject: res.email_subject || cur.email_subject, model: "AI chat (pasted)", updated_at: new Date().toISOString() });
+        toast("Tailored resume updated from the chat's answer.", "ok");
+        route();
+      } catch (e) { toast(e.message, "err", 9000); }
+    });
     el.querySelector("#retailor").addEventListener("click", () => {
       const job = findJob(a.job_id) || a.job;
       runPipeline([job], { tailorAll: true }).then(() => route());

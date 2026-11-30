@@ -115,8 +115,43 @@ with sync_playwright() as p:
     pg.wait_for_selector("text=Review")
     check(pg.locator("tbody tr").count() == 2, "queue shows 2 applications")
 
+    # Keyword-mode tailoring must actually change the resume
+    apps = pg.evaluate("() => JSON.parse(localStorage.getItem('jobpilot.apps'))")
+    master = pg.evaluate("() => JSON.parse(localStorage.getItem('jobpilot.profile'))")
+    km = list(apps.values())[0]
+    check(km["model"] == "keyword mode" and km["resume"]["headline"] != master["headline"]
+          and km["resume"]["summary"] != master["summary"], f"keyword mode rewrites headline and summary: {km['resume']['headline']!r}")
+    check(km["resume"]["experience"][0]["company"] == master["experience"][0]["company"]
+          and sorted(km["resume"]["experience"][0]["bullets"]) == sorted(master["experience"][0]["bullets"])[:6] or
+          set(km["resume"]["experience"][0]["bullets"]) <= set(master["experience"][0]["bullets"]), "keyword mode keeps employers and only reorders/trims bullets")
+
     # Review page
     pg.locator("tbody a.btn").first.click()
+    pg.wait_for_selector("#chatbox[open]")
+    check("Keyword mode" in pg.inner_text("main"), "review page explains keyword mode and opens the free AI chat box")
+    ctx.grant_permissions(["clipboard-read", "clipboard-write"])
+    pg.click("#copyprompt")
+    pg.wait_for_timeout(300)
+    prompt = pg.evaluate("() => navigator.clipboard.readText()")
+    check("<master_resume>" in prompt and "<job>" in prompt and "Reply with ONLY one JSON" in prompt, f"chat prompt copied ({len(prompt)} chars)")
+    answer = "Sure! Here it is:\n```json\n" + json.dumps({"headline": "Chat headline", "summary": "Chat summary",
+        "skills": [{"category": "Cloud", "items": ["EC2", "Kubernetes"]}],
+        "experience": [{"company": e["company"], "bullets": ["Chat bullet"]} for e in master["experience"]],
+        "projects": [], "added_skills": ["Kubernetes"], "cover_letter": "Chat letter", "email_subject": "Chat subject"}) + "\n```"
+    pg.fill("#chatanswer", answer)
+    pg.click("#applychat")
+    pg.wait_for_selector("text=Tailored by AI chat (pasted)")
+    apps = pg.evaluate("() => JSON.parse(localStorage.getItem('jobpilot.apps'))")
+    ch = next(a for a in apps.values() if a["model"] == "AI chat (pasted)")
+    check(ch["resume"]["summary"] == "Chat summary" and ch["resume"]["experience"][0]["bullets"] == ["Chat bullet"]
+          and ch["resume"]["experience"][0]["company"] == master["experience"][0]["company"] and "Kubernetes" in ch["added_skills"]
+          and ch["cover_letter"] == "Chat letter", "pasted chat answer applied (fenced JSON parsed, employers kept)")
+    check(pg.locator("#chatbox[open]").count() == 0 and "Keyword mode:" not in pg.inner_text("main"), "after applying, keyword notice is gone and chat box collapses")
+    pg.click("#chatbox summary")
+    pg.fill("#chatanswer", "not json at all")
+    pg.click("#applychat")
+    pg.wait_for_selector(".toast.err")
+    check(True, "bad chat answer shows an error")
     pg.wait_for_selector("#pdf")
     pg.wait_for_function("() => document.querySelector('#pdf').src.startsWith('blob:')", timeout=15000)
     check(True, "review page renders the PDF preview")

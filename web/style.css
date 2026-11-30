@@ -102,3 +102,6 @@ ol.steps li { margin-bottom: 10px; }
 .filters select, .filters input[type=number] { width: auto; }
 .filters input[type=search] { width: auto; flex: 1; }
 .row > input.grow, form.row input.grow { width: auto; }
+.alert.warn { background: #fff6e0; color: #6b4a00; border: 1px solid #f0d89a; }
+details.card > summary { cursor: pointer; }
+details.card[open] > summary { margin-bottom: 8px; }

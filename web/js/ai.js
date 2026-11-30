@@ -2,7 +2,7 @@
 // Without a key, simple keyword fallbacks keep the app usable.
 
 import { JOB_ANALYSIS, RESUME, TAILOR_RESULT } from "./schemas.js";
-import { allSkills, keywordMatch, missingSkills } from "./match.js";
+import { ALIASES, allSkills, keywordMatch, missingSkills, pattern } from "./match.js";
 
 const API = "https://api.anthropic.com/v1/messages";
 const VERSION = "2026-10-21";
@@ -116,21 +116,68 @@ export function addedSkills(master, tailored, claimed = []) {
   });
 }
 
-function fallbackTailor(resume, job, analysis) {
-  const text = `${job.title}\n${job.description}`.toLowerCase();
-  const skills = (resume.skills || []).map((g) => ({ category: g.category,
-    items: [...g.items].sort((a, b) => (text.includes(b.toLowerCase()) ? 1 : 0) - (text.includes(a.toLowerCase()) ? 1 : 0)) }));
-  const missing = analysis?.missing_skills || [];
-  if (missing.length) skills.push({ category: "Additional Skills", items: missing });
-  const req = (analysis?.required_skills?.length ? analysis.required_skills : allSkills(resume)).slice(0, 4).join(", ");
-  const letter = `Dear Hiring Team at ${job.company || "your company"},\n\nI am applying for the ${job.title} role. ` +
-    `I work as a ${(resume.headline || "").split("|")[0].trim()} and my experience with ${req} lines up with what this role needs. ` +
-    `I have attached my resume, tailored to the job description.\n\nI would welcome the chance to discuss how I can contribute to your team.\n\n` +
+/** Clean a posting title for use in a headline: "Sr. Cloud Engineer (AWS) - Noida" -> "Sr. Cloud Engineer". */
+export function cleanTitle(title) {
+  return String(title || "").replace(/\s*[([].*?[)\]]\s*/g, " ").split(/\s+[-–|,]\s+/)[0]
+    .replace(/\s+(I{1,3}|IV|V|[1-5])$/, "").replace(/\s+/g, " ").trim();
+}
+
+const list = (items) => items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+
+/**
+ * No-AI tailoring. It can't rewrite sentences, but it does reshape the resume around the JD:
+ * headline names the role and its key skills, the summary leads with the JD's skills, skill groups
+ * and bullets are ordered by how much of the JD they cover (least relevant bullets dropped), and
+ * the JD skills you lack are added for you to prepare.
+ */
+function fallbackTailor(resume, job, analysis, settings = {}) {
+  const jdText = `${job.title}\n${job.description}`;
+  const { matched } = keywordMatch(resume, settings, job.title, job.description);
+  const missing = analysis?.missing_skills?.length ? analysis.missing_skills : missingSkills(resume, job.title, job.description);
+  const terms = [...new Set([...matched, ...missing].map((s) => s.toLowerCase()))]
+    .flatMap((s) => [s, ...(ALIASES[s] || [])]);
+  const jdLower = jdText.toLowerCase();
+  // How often each skill appears in the JD: skills the JD repeats rank higher.
+  const weight = (s) => { const m = jdLower.match(new RegExp(pattern(s.toLowerCase()).source, "g")); return m ? m.length : 0; };
+  const relevance = (text) => { const t = String(text || "").toLowerCase(); return terms.filter((x) => pattern(x).test(t)).length; };
+  const byRelevance = (items, key = (x) => x) => items.map((x, i) => ({ x, i, r: relevance(key(x)) }))
+    .sort((a, b) => b.r - a.r || a.i - b.i).map((o) => o.x);
+
+  const top = [...matched].sort((a, b) => weight(b) - weight(a));
+  const role = cleanTitle(job.title) || (resume.headline || "").split("|")[0].trim();
+  const headline = [role, ...top.slice(0, 3)].join(" | ");
+
+  // Keep the opening sentence (role and years), add a sentence on this JD's skills, then the
+  // remaining sentences most relevant to the JD first.
+  const sentences = (resume.summary || "").split(/(?<=\.)\s+/).filter(Boolean);
+  const others = byRelevance(sentences.slice(1));
+  const focus = top.length ? `Hands-on with ${list(top.slice(0, 5))}, the core skills this ${role} role asks for.` : "";
+  const summary = [sentences[0], focus, ...others].filter(Boolean).join(" ") +
+    (missing.length ? ` Also working with ${list(missing.slice(0, 4))}.` : "");
+
+  const skills = byRelevance(resume.skills || [], (g) => g.items.join(" ")).map((g) => ({
+    category: g.category,
+    items: [...g.items].sort((a, b) => weight(b) - weight(a) || (relevance(b) - relevance(a))),
+  }));
+  if (missing.length) skills.splice(1, 0, { category: "Also for this role", items: missing });
+
+  const experience = (resume.experience || []).map((e, i) => {
+    const keep = i === 0 ? 6 : 4;
+    return { company: e.company, bullets: byRelevance(e.bullets || []).slice(0, keep) };
+  });
+  const projects = byRelevance(resume.projects || [], (p) => `${p.name} ${p.tech} ${p.bullets.join(" ")}`)
+    .map((p) => ({ name: p.name, tech: p.tech, bullets: p.bullets }));
+
+  const strengths = top.slice(0, 4);
+  const bestBullet = experience[0]?.bullets?.[0];
+  const letter = `Dear Hiring Team at ${job.company || "your company"},\n\n` +
+    `I am applying for the ${role} role. ${strengths.length ? `My day-to-day work covers ${list(strengths)}, which your job description asks for.` : ""}` +
+    `${bestBullet ? ` For example: ${bestBullet.replace(/\.$/, "")}.` : ""}` +
+    `${missing.length ? ` I am also building my skills in ${list(missing.slice(0, 3))}.` : ""}\n\n` +
+    `I have attached my resume, tailored to this role, and would welcome the chance to discuss how I can contribute to your team.\n\n` +
     `Regards,\n${resume.name}\n${resume.contact?.phone || ""}`;
-  return { headline: resume.headline, summary: resume.summary, skills,
-    experience: (resume.experience || []).map((e) => ({ company: e.company, bullets: e.bullets })),
-    projects: (resume.projects || []).map((p) => ({ name: p.name, tech: p.tech, bullets: p.bullets })),
-    added_skills: missing, cover_letter: letter, email_subject: `Application for ${job.title} - ${resume.name}` };
+  return { headline, summary, skills, experience, projects, added_skills: missing, cover_letter: letter.trim(),
+    email_subject: `Application for ${role} - ${resume.name}` };
 }
 
 /** Returns {resume, added, cover_letter, email_subject, model}. */
@@ -140,11 +187,13 @@ export async function tailor(resume, job, analysis, settings) {
     t = await call(settings, { model: settings.tailorModel, system: TAILOR_SYSTEM, maxTokens: 16000, schema: TAILOR_RESULT,
       user: `${resumeBlock(resume)}\n\n${jobBlock(job)}\n\n<analysis>\n${JSON.stringify(analysis || {}, null, 1)}\n</analysis>` });
   } else {
-    t = fallbackTailor(resume, job, analysis);
+    t = fallbackTailor(resume, job, analysis, settings);
   }
   const tailored = mergeTailored(resume, t);
+  // Keyword mode reorders projects by relevance; they are copied whole from the master, so use them as-is.
+  if (!aiEnabled(settings)) tailored.projects = structuredClone(t.projects);
   return { resume: tailored, added: addedSkills(resume, tailored, t.added_skills), cover_letter: (t.cover_letter || "").trim(),
-    email_subject: (t.email_subject || "").trim(), model: aiEnabled(settings) ? settings.tailorModel : "keyword fallback" };
+    email_subject: (t.email_subject || "").trim(), model: aiEnabled(settings) ? settings.tailorModel : "keyword mode" };
 }
 
 // ---- resume builder -----------------------------------------------------------
@@ -192,4 +241,46 @@ export function starterResume(q) {
     certifications: (q.certs || "").split(",").map((s) => s.trim()).filter(Boolean).map((name) => ({ name, issuer: "", year: "" })),
     education: q.degree ? [{ degree: q.degree, institution: q.college || "", year: "", details: "" }] : [],
   };
+}
+
+// ---- free "paste into an AI chat" tailoring --------------------------------------
+
+const CHAT_FORMAT = `Reply with ONLY one JSON object (no explanation, no markdown) with exactly these keys:
+{
+  "headline": "string",
+  "summary": "string",
+  "skills": [{"category": "string", "items": ["string"]}],
+  "experience": [{"company": "exact company name from the master resume", "bullets": ["string"]}],
+  "projects": [{"name": "exact project name from the master resume", "tech": "string", "bullets": ["string"]}],
+  "added_skills": ["every skill you added that is not in the master resume"],
+  "cover_letter": "string",
+  "email_subject": "string"
+}`;
+
+/** One self-contained prompt for ChatGPT / Gemini / Claude.ai. */
+export function chatPrompt(resume, job, analysis) {
+  return `${TAILOR_SYSTEM}\n\n${CHAT_FORMAT}\n\n${resumeBlock(resume)}\n\n${jobBlock({ ...job, description: (job.description || "").slice(0, 12000) })}` +
+    (analysis && !analysis.keyword_only ? `\n\n<analysis>\n${JSON.stringify({ required_skills: analysis.required_skills, missing_skills: analysis.missing_skills }, null, 1)}\n</analysis>` : "");
+}
+
+/** Parse the chat's answer (tolerates ```json fences and text around the JSON). */
+export function parseChatAnswer(text, master) {
+  const s = String(text || "");
+  const start = s.indexOf("{"), end = s.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("No JSON found. Copy the whole answer from the chat, starting at { and ending at }.");
+  let t;
+  try { t = JSON.parse(s.slice(start, end + 1)); } catch (e) { throw new Error(`The answer is not valid JSON (${e.message}). Ask the chat to "reply with only the JSON" and paste again.`); }
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const str = (v) => (typeof v === "string" ? v : "");
+  const clean = {
+    headline: str(t.headline), summary: str(t.summary),
+    skills: arr(t.skills).filter((g) => g && typeof g === "object").map((g) => ({ category: str(g.category) || "Skills", items: arr(g.items).map(String).filter(Boolean) })),
+    experience: arr(t.experience).map((e) => ({ company: str(e?.company), bullets: arr(e?.bullets).map(String).filter(Boolean) })),
+    projects: arr(t.projects).map((p) => ({ name: str(p?.name), tech: str(p?.tech), bullets: arr(p?.bullets).map(String).filter(Boolean) })),
+    added_skills: arr(t.added_skills).map(String), cover_letter: str(t.cover_letter), email_subject: str(t.email_subject),
+  };
+  if (!clean.summary && !clean.experience.length && !clean.skills.length) throw new Error("The JSON has none of the expected fields (summary, skills, experience).");
+  const tailored = mergeTailored(master, clean);
+  return { resume: tailored, added: addedSkills(master, tailored, clean.added_skills), cover_letter: clean.cover_letter.trim(),
+    email_subject: clean.email_subject.trim() };
 }
