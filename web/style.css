@@ -282,3 +282,9 @@ iframe.pdf { width: 100%; height: calc(100vh - 110px); min-height: 600px; border
 .md p { margin: 0 0 8px; }
 
 [hidden] { display: none !important; }
+.drop { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 28px 16px; margin: 0 0 10px; border: 2px dashed #c7cdf9;
+  border-radius: 12px; background: #fafbff; text-align: center; cursor: pointer; font-weight: 500; }
+.drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop .drop-icon { font-size: 30px; }
+.drop input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.drop { position: relative; }

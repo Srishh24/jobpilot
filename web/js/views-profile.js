@@ -9,6 +9,7 @@ import * as editor from "./resume-editor.js";
 import { SAMPLE_RESUME } from "./schemas.js";
 import { store } from "./store.js";
 import { activity, empty, ext, md } from "./ui.js";
+import { ACCEPT, fileToText } from "./fileimport.js";
 import { ago, download, html, slug, toast } from "./util.js";
 
 // ---- My resume -------------------------------------------------------------------
@@ -16,8 +17,8 @@ import { ago, download, html, slug, toast } from "./util.js";
 export function resumeView(q) {
   const s = store.settings, ai = aiEnabled(s), st = aiStatus(s);
   const profile = store.profile;
-  const tab = q.get("tab") || (profile ? "edit" : "build");
-  const tabs = html`<nav class="tabs">${[["build", "✨ Build with AI"], ["import", "📋 Import my resume"], ["edit", "✏️ Edit & preview"]]
+  const tab = q.get("tab") || (profile ? "edit" : "import");
+  const tabs = html`<nav class="tabs">${[["import", "⬆ Upload my resume"], ["build", "✨ Build from my skills"], ["edit", "✏️ Edit & preview"]]
     .map(([t, l]) => html`<a href="#/resume?tab=${t}" class="${tab === t ? "on" : ""}">${l}</a>`)}</nav>`;
   const placeholders = profile && JSON.stringify(profile).match(/\[[^\]]{1,40}\]/g);
   const aiCta = ai ? "" : html`<div class="callout">✨ <a href="#/settings?focus=ai">Connect a free AI</a> and it writes the summary, groups your skills and drafts
@@ -43,14 +44,23 @@ export function resumeView(q) {
         ${profile ? html`<span class="small danger">Replaces your current master resume.</span>` : ""}
         <button type="button" id="sample" class="link">or start from a sample CloudOps resume</button></p></form>`;
   } else if (tab === "import") {
-    body = html`${ai ? "" : html`<div class="callout">Importing needs an AI to read your resume. <a href="#/settings?focus=ai">Connect a free one</a> (1 minute).</div>`}
-      <form id="import" class="card"><label>Open your current resume (PDF or Word), select all, copy, and paste it here</label>
-      <textarea name="text" rows="16" class="prose" required></textarea>
-      <p class="row"><button class="primary big" ${ai ? "" : "disabled"}>✨ Import my resume</button>
-        ${profile ? html`<span class="small danger">Replaces your current master resume.</span>` : ""}</p></form>`;
+    body = html`${ai ? "" : html`<div class="callout">To turn an uploaded resume into your master resume, the AI has to read it.
+        <a href="#/settings?focus=ai">Connect a free one</a> (1 minute). You can still upload now and see the text.</div>`}
+      <form id="import" class="card">
+        <label class="drop" id="drop" for="resfile">
+          <span class="drop-icon">📄</span>
+          <b>Choose your resume file</b> <span class="muted">or drag it here</span>
+          <span class="small muted">PDF, Word (.docx) or text · read in your browser, not uploaded to any server</span>
+          <input type="file" id="resfile" accept="${ACCEPT}">
+        </label>
+        <div id="filestatus" class="small"></div>
+        <details id="textbox" ${profile ? "" : ""}><summary class="small">…or paste the text instead</summary>
+          <textarea name="text" rows="14" class="prose" placeholder="Paste your resume text here"></textarea></details>
+        <p class="row"><button class="primary big" id="importbtn" ${ai ? "" : "disabled"}>✨ Import my resume</button>
+          ${profile ? html`<span class="small danger">Replaces your current master resume.</span>` : ""}</p></form>`;
   } else if (!profile) {
     body = html`<div class="card">${empty("📄", "No resume yet", "Build one from your skills, import your existing resume, or start from the sample.",
-      html`<a class="btn primary" href="#/resume?tab=build">Build with AI</a> <button id="sample" class="btn">Use the sample</button>`)}</div>`;
+      html`<a class="btn primary" href="#/resume?tab=import">Upload my resume</a> <a class="btn" href="#/resume?tab=build">Build from my skills</a> <button id="sample" class="btn">Use the sample</button>`)}</div>`;
   } else {
     body = html`<div class="ws">
       <div class="ws-left">
@@ -93,9 +103,32 @@ export function resumeView(q) {
         saved(r, "Master resume created. Check it and fill in any [placeholders].");
       } catch (e) { act.fail(e.message); } finally { busy(f, false); }
     });
-    el.querySelector("#import")?.addEventListener("submit", async (ev) => {
+    const importForm = el.querySelector("#import");
+    if (importForm) {
+      const status = el.querySelector("#filestatus"), drop = el.querySelector("#drop");
+      const readFile = async (file) => {
+        status.innerHTML = html`<span class="spinner"></span> Reading <b>${file.name}</b>…`.s;
+        try {
+          const text = await fileToText(file);
+          importForm.text.value = text;
+          el.querySelector("#textbox").open = true;
+          const words = text.split(/\s+/).length;
+          status.innerHTML = html`✅ Read <b>${file.name}</b> (${words} words). ${aiEnabled(store.settings) ? "Importing…" : "Connect an AI to turn it into your master resume."}`.s;
+          if (aiEnabled(store.settings)) importForm.requestSubmit();
+        } catch (e) {
+          status.innerHTML = html`<span class="danger">❌ ${e.message}</span>`.s;
+          el.querySelector("#textbox").open = true;
+        }
+      };
+      el.querySelector("#resfile").addEventListener("change", (ev) => { const f = ev.target.files[0]; if (f) readFile(f); ev.target.value = ""; });
+      ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (ev) => { ev.preventDefault(); drop.classList.add("over"); }));
+      ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, () => drop.classList.remove("over")));
+      drop.addEventListener("drop", (ev) => { ev.preventDefault(); const f = ev.dataTransfer.files[0]; if (f) readFile(f); });
+    }
+    importForm?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const f = ev.target;
+      if (f.text.value.trim().length < 60) { toast("Choose your resume file, or paste its text, first.", "warn"); return; }
       busy(f, true);
       const act = activity("Importing your resume", { cancellable: true });
       act.step("Reading your resume…");
@@ -184,8 +217,9 @@ export async function settingsView(q) {
       <input type="password" name="rapidapiKey" value="${s.rapidapiKey}" autocomplete="off"></section>
     <div class="row sticky"><button class="primary">Save settings</button></div></form>
     <section class="card"><h2 class="m0">💾 Backup</h2>
+      <p class="small">This is for JobPilot backup files only. To add your resume, use <a href="#/resume?tab=import">My resume → Upload</a>.</p>
       <p class="small">Your resume and applications live only in this browser (${store.usageKB()} KB). Export a backup now and then. Keys are not included.</p>
-      <div class="row"><button id="export">⬇ Export backup</button><label class="btn">⬆ Import backup<input type="file" id="import" accept="application/json" hidden></label>
+      <div class="row"><button id="export">⬇ Export backup</button><label class="btn">⬆ Restore a JobPilot backup (.json)<input type="file" id="restore" accept=".json,application/json" hidden></label>
         <button id="clear" class="danger">Delete all my data</button></div></section>`,
   mount(el) {
     if (q.get("focus")) el.querySelector(`#${q.get("focus")}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -217,7 +251,7 @@ export async function settingsView(q) {
     }));
     el.querySelector("#export").addEventListener("click", () =>
       download(new Blob([JSON.stringify(store.exportAll(), null, 1)], { type: "application/json" }), `jobpilot-backup-${new Date().toISOString().slice(0, 10)}.json`));
-    el.querySelector("#import").addEventListener("change", async (ev) => {
+    el.querySelector("#restore").addEventListener("change", async (ev) => {
       try { store.importAll(JSON.parse(await ev.target.files[0].text())); clearScores(); changed({ profile: true }); toast("Backup imported.", "ok"); window.dispatchEvent(new HashChangeEvent("hashchange")); }
       catch (e) { toast(e.message, "err"); }
     });

@@ -9,7 +9,7 @@ import sys
 from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8090/"
-errors, calls = [], []
+errors, calls, last_input = [], [], [""]
 
 
 def check(cond, msg):
@@ -45,7 +45,7 @@ def fake_gemini(route):
                "experience": [{"company": e["company"], "bullets": ["Rewrote bullet with Terraform keywords."]} for e in res["experience"]],
                "projects": [], "added_skills": ["Kubernetes"], "cover_letter": "Dear team, AI letter.", "email_subject": "Application"}
     elif "education" in props:
-        kind, out = "resume", {"name": "Ravi Kumar", "headline": "DevOps Engineer | AWS", "contact": {"email": "", "phone": "", "location": "Noida", "linkedin": "", "github": ""},
+        kind, out = "resume", {"name": "Priya Sharma" if "Priya Sharma" in inp else "Ravi Kumar", "headline": "DevOps Engineer | AWS", "contact": {"email": "", "phone": "", "location": "Noida", "linkedin": "", "github": ""},
                                "summary": "DevOps engineer.", "skills": [{"category": "Cloud", "items": ["AWS", "EC2", "Python", "Terraform"]}],
                                "experience": [{"company": "Acme", "title": "DevOps Engineer", "location": "", "start": "[Jan 2022]", "end": "Present", "bullets": ["Did things"]}],
                                "projects": [], "certifications": [], "education": []}
@@ -56,6 +56,7 @@ def fake_gemini(route):
     else:
         kind, out = "coach", "## Likely questions\n1. **Tell me about Terraform** – talk about your VPC modules.\n2. How do you handle incidents?"
     calls.append((kind, body["model"], body["generation_config"].get("thinking_summaries")))
+    last_input[0] = inp
     text = out if isinstance(out, str) else json.dumps(out)
     route.fulfill(status=200, headers={"content-type": "text/event-stream"}, body=sse(text))
 
@@ -193,8 +194,56 @@ with sync_playwright() as p:
     wait(f"JSON.parse(localStorage.getItem('jobpilot.apps'))['{a2['id']}'].model === 'AI chat (pasted)'", 5000)
     check(J("apps")[a2["id"]]["resume"]["summary"] == "Chat summary", "pasted chat answer applied")
 
+    # --- upload a resume file (PDF, DOCX, scanned PDF) ---
+    import tempfile, zipfile
+    from pathlib import Path
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    tmpd = Path(tempfile.mkdtemp())
+    pdf_path = tmpd / "Priya_Resume.pdf"
+    c = canvas.Canvas(str(pdf_path), pagesize=A4)
+    for i, line in enumerate(["Priya Sharma", "DevOps Engineer | AWS | Kubernetes", "Experience",
+                              "Infosys, DevOps Engineer, 2022 - Present", "Built CI/CD pipelines with Jenkins and GitHub Actions",
+                              "Managed EKS clusters and Terraform modules for 30 services", "Skills: AWS, Docker, Kubernetes, Terraform, Python"]):
+        c.drawString(60, 780 - i * 22, line)
+    c.save()
+    scan_path = tmpd / "scanned.pdf"
+    c = canvas.Canvas(str(scan_path), pagesize=A4); c.rect(50, 50, 400, 600, fill=1); c.save()
+    docx_path = tmpd / "Rahul_Resume.docx"
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    paras = "".join(f'<w:p>{"<w:pPr><w:numPr><w:ilvl w:val=\"0\"/></w:numPr></w:pPr>" if b else ""}<w:r><w:t>{t}</w:t></w:r></w:p>' for t, b in
+                    [("Rahul Verma", 0), ("Data Engineer with 3 years of experience in AWS Glue, Athena and Spark", 0), ("Built Glue ETL jobs processing 2 TB a day", 1),
+                     ("Created QuickSight dashboards for finance", 1), ("Skills: Python, SQL, PySpark, Airflow, Redshift", 0)])
+    with zipfile.ZipFile(docx_path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", f'<?xml version="1.0"?><w:document {W}><w:body>{paras}</w:body></w:document>')
+    (tmpd / "old.doc").write_bytes(b"\xd0\xcf\x11\xe0 old word file")
+
+    pg.goto(BASE + "#/settings"); pg.select_option("[name=provider]", "none"); pg.click("#f .sticky button.primary"); pg.wait_for_timeout(300)
+    pg.goto(BASE + "#/resume?tab=import")
+    acc = pg.get_attribute("#resfile", "accept")
+    check(".pdf" in acc and ".docx" in acc and "json" not in acc, f"upload accepts PDF and Word files ({acc[:30]}…)")
+    pg.set_input_files("#resfile", str(pdf_path))
+    pg.wait_for_selector("#filestatus:has-text('✅ Read Priya')", timeout=20000)
+    txt = pg.input_value("[name=text]")
+    check("Priya Sharma" in txt and "EKS clusters" in txt, "PDF text extracted in the browser (no AI needed)")
+    pg.set_input_files("#resfile", str(docx_path))
+    pg.wait_for_selector("#filestatus:has-text('✅ Read Rahul')", timeout=10000)
+    txt = pg.input_value("[name=text]")
+    check("Rahul Verma" in txt and "• Built Glue ETL jobs" in txt, "Word .docx text extracted, bullets kept")
+    pg.set_input_files("#resfile", str(scan_path))
+    pg.wait_for_selector("#filestatus .danger", timeout=10000)
+    check("scanned" in pg.inner_text("#filestatus"), "image-only PDF gives a clear message")
+    pg.set_input_files("#resfile", str(tmpd / "old.doc"))
+    pg.wait_for_selector("#filestatus:has-text('.doc files')", timeout=5000)
+    check(True, "old .doc gives a clear message")
+    pg.goto(BASE + "#/settings"); pg.select_option("[name=provider]", "gemini"); pg.click("#f .sticky button.primary"); pg.wait_for_timeout(300)
+    pg.goto(BASE + "#/resume?tab=import")
+    pg.set_input_files("#resfile", str(pdf_path))
+    wait("JSON.parse(localStorage.getItem('jobpilot.profile')).name === 'Priya Sharma'", 20000)
+    check(calls[-1][0] == "resume" and "Priya Sharma" in last_input[0], "with AI on, choosing a PDF imports it straight away")
+
     # --- AI resume builder + review (AI back on) ---
-    pg.goto(BASE + "#/settings"); pg.select_option("[name=provider]", "gemini"); pg.click("#f .sticky button.primary"); pg.wait_for_timeout(400)
     pg.goto(BASE + "#/resume?tab=edit")
     pg.click("#review")
     pg.wait_for_selector("#reviewout b")
@@ -227,6 +276,7 @@ with sync_playwright() as p:
     with pg.expect_download() as d:
         pg.click("#export")
     data = json.load(open(d.value.path()))
+    check(pg.get_attribute("#restore", "accept") == ".json,application/json" and "Restore a JobPilot backup" in pg.inner_text("main"), "backup restore is clearly labelled")
     check(data["settings"]["geminiKey"] == "" and data["settings"]["anthropicKey"] == "" and data["apps"], "backup excludes keys")
 
     # --- mobile layout ---

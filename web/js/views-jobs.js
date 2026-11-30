@@ -41,7 +41,7 @@ const open = (r) => ["new", "analyzed"].includes(r.status);
 function onboarding(s, meta) {
   const st = aiStatus(s);
   const steps = [
-    [!!store.profile, "Create your master resume", "Type your skills, paste your resume, or start from a sample.", "#/resume", "Create resume"],
+    [!!store.profile, "Create your master resume", "Upload your PDF or Word resume, or type your skills.", "#/resume", "Create resume"],
     [st.on, "Connect a free AI", "Unlocks AI match scores, real resume rewriting and your interview coach. Free with a Google account.", "#/settings?focus=ai", "Connect AI"],
     [s.regions.length > 0 && store.settings !== null && localStorage.getItem("jobpilot.settings") !== null, "Choose your cities", `Delhi NCR is selected. ${Object.keys(meta.regions || {}).length} regions available.`, "#/settings?focus=where", "Choose"],
     [Object.keys(store.apps).length > 0, "Tailor your first application", "Pick a job, let the AI rewrite your resume, review and apply.", "#/discover", "Find jobs"],
