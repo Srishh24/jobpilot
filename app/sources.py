@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -210,12 +211,14 @@ INDIA_TERMS = re.compile(
     r"mumbai|chennai|kolkata|ahmedabad|chandigarh|mohali|jaipur|kochi|coimbatore|indore|thane|\bncr\b", re.I)
 
 
+UA = "JobPilot job collector (+https://github.com/Srishh24/jobpilot)"
+
+
 def _get(url: str, **kw) -> httpx.Response:
     """GET/POST with polite retries on rate limits (429) and server errors."""
     method = kw.pop("method", "GET")
     for attempt in range(3):
-        r = httpx.request(method, url, timeout=TIMEOUT, headers={"Accept": "application/json",
-                          "User-Agent": "JobPilot job collector (+https://github.com)"}, **kw)
+        r = httpx.request(method, url, timeout=TIMEOUT, headers={"Accept": "application/json, text/html;q=0.9", "User-Agent": UA}, **kw)
         if r.status_code not in (429, 500, 502, 503, 504):
             r.raise_for_status()
             return r
@@ -384,8 +387,83 @@ def _workday(slug: str, name: str, known: dict | None = None, max_details: int =
     return out
 
 
+def _jboard(slug: str, name: str, known: dict | None = None, max_details: int = 150) -> list[FoundJob]:
+    """Job boards hosted on JBoard (e.g. jobs.joindevops.com). slug = the board's host name.
+
+    Follows the site's robots.txt: only /jobs pages (never /rss/), one request per second.
+    Reads the India location pages listed in the sitemap, then each new job's schema.org JobPosting.
+    """
+    known = known or {}
+    base = f"https://{slug.strip('/')}"
+    polite = lambda: time.sleep(1.1)  # noqa: E731  robots.txt: Crawl-delay: 1
+    sm = _get(f"{base}/sitemap-locations.xml").text
+    ncr_first = lambda u: (0 if re.search(r"noida|gurugram|gurgaon|delhi|ghaziabad|faridabad", u) else 1, u)  # noqa: E731
+    loc_pages = sorted(set(u for u in re.findall(r"<loc>([^<]+)</loc>", sm) if re.search(r"-india/?$", u)), key=ncr_first)
+    ids: dict[str, str] = {}
+    for page in loc_pages:
+        polite()
+        try:
+            html = _get(page).text
+        except httpx.HTTPError:
+            continue
+        for m in re.finditer(r'href="(/jobs/(\d+)-[^"#?]+)"', html):
+            ids.setdefault(m.group(2), base + m.group(1))
+    out, details = [], 0
+    for jid, url in ids.items():
+        ext = f"{slug}:{jid}"
+        prev = known.get(ext)
+        if prev:
+            out.append(FoundJob(source="jboard", external_id=ext, title=prev.get("title", ""), company=prev.get("company", ""),
+                                location=prev.get("location", ""), country="in", description=prev.get("description", ""), url=prev.get("url") or url,
+                                publisher=prev.get("publisher", ""), apply_options=prev.get("apply") or [], employment_type=prev.get("employment_type", ""),
+                                is_remote=bool(prev.get("remote")), posted_at=prev.get("posted_at", "")))
+            continue
+        if details >= max_details:
+            continue
+        details += 1
+        polite()
+        try:
+            page = _get(url).text
+        except httpx.HTTPError:
+            continue
+        jp = None
+        for block in re.findall(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', page, re.S):
+            try:
+                d = json.loads(block)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and d.get("@type") == "JobPosting":
+                jp = d
+                break
+        if not jp:
+            continue
+        addr = ((jp.get("jobLocation") or {}).get("address") or {}) if isinstance(jp.get("jobLocation"), dict) else {}
+        loc = ", ".join(x for x in (addr.get("addressLocality"), addr.get("addressRegion"), addr.get("addressCountry")) if x)
+        # The board's apply link redirects to the original posting (often LinkedIn); record where it goes.
+        apply_url, publisher = f"{base}/jobs/{jid}/apply", name or slug
+        polite()
+        try:
+            r = httpx.get(apply_url, timeout=TIMEOUT, follow_redirects=False, headers={"User-Agent": UA})
+            target = r.headers.get("location", "")
+            if r.status_code in (301, 302, 303, 307, 308) and target.startswith("http"):
+                apply_url = target
+                labels = [x for x in httpx.URL(target).host.split(".") if x not in ("www", "in", "careers", "jobs", "apply", "boards", "job-boards", "com", "co", "io", "net", "org")]
+                site = {"linkedin": "LinkedIn", "naukri": "Naukri", "myworkdayjobs": "Workday", "greenhouse": "Greenhouse", "lever": "Lever"}.get(labels[0] if labels else "", (labels[0] if labels else "site").capitalize())
+                publisher = f"{site} via {name or slug}"
+        except httpx.HTTPError:
+            pass
+        out.append(FoundJob(
+            source="jboard", external_id=ext, title=re.sub(r"\s+", " ", jp.get("title") or "").strip(), company=(jp.get("hiringOrganization") or {}).get("name") or "",
+            location=loc, country=addr.get("addressCountry") or "", description=html_to_text(jp.get("description") or ""),
+            url=url, publisher=publisher, apply_options=[{"publisher": publisher, "link": apply_url, "direct": not apply_url.startswith(base)}],
+            employment_type=jp.get("employmentType") or "", is_remote=jp.get("jobLocationType") == "TELECOMMUTE",
+            posted_at=jp.get("datePosted") or "",
+        ))
+    return out
+
+
 BOARD_FETCHERS = {"greenhouse": _greenhouse, "lever": _lever, "ashby": _ashby,
-                  "smartrecruiters": _smartrecruiters, "workable": _workable, "workday": _workday}
+                  "smartrecruiters": _smartrecruiters, "workable": _workable, "workday": _workday, "jboard": _jboard}
 
 
 def search_board(ats: str, slug: str, name: str = "", known: dict | None = None) -> list[FoundJob]:

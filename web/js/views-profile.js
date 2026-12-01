@@ -298,6 +298,7 @@ export async function helpView() {
       <p>New jobs are collected automatically about every 6 hours (last update ${meta.updated_at ? ago(meta.updated_at) : "pending"}):</p>
       <ul><li><b>${meta.boards || "70+"} company career sites</b> (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Workday), straight from the employer.</li>
         <li><b>LinkedIn, Naukri, Indeed, Glassdoor, foundit…</b> through Google for Jobs, once a day.</li>
+        <li><b>JoinDevOps</b> (jobs.joindevops.com): curated DevOps and cloud jobs in India.</li>
         <li><b>Anything else:</b> paste it with <a href="#/add">Add a job</a>.</li></ul>
       <p class="small muted">JobPilot doesn't log in to LinkedIn or Naukri (their terms forbid it), so keep their own job alerts on and paste good finds in.</p></section>
     <section class="card"><h2 class="m0">✨ What the AI does</h2><ul>

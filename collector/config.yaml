@@ -55,6 +55,7 @@ max_description: 9000
 #   greenhouse: job-boards.greenhouse.io/<slug>      lever: jobs.lever.co/<slug>
 #   ashby: jobs.ashbyhq.com/<slug>                   smartrecruiters: jobs.smartrecruiters.com/<slug>
 #   workable: apply.workable.com/<slug>              workday: <tenant>.<wdN>.myworkdayjobs.com/<site> -> slug "tenant/wdN/site"
+#   jboard: any job board hosted on JBoard ("Powered by JBoard"), slug = its host, e.g. jobs.joindevops.com
 boards:
   # Greenhouse
   - {ats: greenhouse, slug: mongodb, name: MongoDB}
@@ -111,6 +112,8 @@ boards:
   - {ats: smartrecruiters, slug: ixigo, name: ixigo}
   - {ats: smartrecruiters, slug: WesternDigital, name: Western Digital}
   - {ats: smartrecruiters, slug: unacademy, name: Unacademy}
+  # Job boards hosted on JBoard (slug = host name). Crawled politely: 1 request/second, India pages only.
+  - {ats: jboard, slug: jobs.joindevops.com, name: JoinDevOps}
   # Workable
   - {ats: workable, slug: leena-ai, name: Leena AI}
   # Workday (large employers)

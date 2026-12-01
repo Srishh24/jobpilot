@@ -34,7 +34,8 @@ from app.sources import FoundJob, search_adzuna, search_board, search_jooble, se
 log = logging.getLogger("collector")
 HERE = Path(__file__).resolve().parent
 BOARD_SOURCES = {"greenhouse", "lever", "ashby", "smartrecruiters", "workable", "workday"}
-SOURCE_RANK = {**{s: 0 for s in BOARD_SOURCES}, "jsearch": 1, "adzuna": 2, "jooble": 3}
+# jboard is a curated aggregator (its jobs come from LinkedIn and elsewhere), so it is ranked and kept like one.
+SOURCE_RANK = {**{s: 0 for s in BOARD_SOURCES}, "jsearch": 1, "jboard": 1, "adzuna": 2, "jooble": 3}
 INDIA = re.compile(r"\bindia\b|\bind\b|,\s*in\b|\bin\s*$", re.I)
 
 
@@ -140,17 +141,18 @@ def collect(cfg: dict, prev_meta: dict, prev_jobs: dict) -> tuple[dict, list[dic
             time.sleep(2)
         return out
 
-    wd_boards = [b for b in boards if b["ats"] == "workday"]
+    slow = ("workday", "jboard")  # rate-limited: one site at a time, each kind in its own thread
     with ThreadPoolExecutor(8) as pool:
-        wd_future = pool.submit(workday_in_turn, wd_boards)
-        futures = {pool.submit(fetch, b): b for b in boards if b["ats"] != "workday"}
+        slow_futures = [pool.submit(workday_in_turn, [b for b in boards if b["ats"] == kind]) for kind in slow]
+        futures = {pool.submit(fetch, b): b for b in boards if b["ats"] not in slow}
         for fut in as_completed(futures):
             try:
                 done(futures[fut], fut.result(), None)
             except Exception as exc:  # noqa: BLE001
                 done(futures[fut], None, exc)
-        for b, jobs, exc in wd_future.result():
-            done(b, jobs, exc)
+        for sf in slow_futures:
+            for b, jobs, exc in sf.result():
+                done(b, jobs, exc)
 
     last_jsearch = prev_meta.get("last_jsearch")
     if os.getenv("RAPIDAPI_KEY"):

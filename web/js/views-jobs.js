@@ -9,8 +9,8 @@ import { store } from "./store.js";
 import { chips, empty, ext, highlight, ring } from "./ui.js";
 import { ago, day, html, toast } from "./util.js";
 
-const SOURCES = { boards: "Company career sites", jsearch: "LinkedIn / Naukri / Indeed", adzuna: "Adzuna", jooble: "Jooble", manual: "Added by me" };
-const isBoard = (src) => !["jsearch", "adzuna", "jooble", "manual"].includes(src);
+const SOURCES = { boards: "Company career sites", jsearch: "LinkedIn / Naukri / Indeed", jboard: "JoinDevOps", adzuna: "Adzuna", jooble: "Jooble", manual: "Added by me" };
+const isBoard = (src) => !["jsearch", "jboard", "adzuna", "jooble", "manual"].includes(src);
 const via = (j) => (j.publisher || j.source || "").replace(/ careers \((.*)\)/, " · $1");
 const firstName = () => (store.profile?.name || "").replace(/^\[.*\]$/, "").split(/\s+/)[0];
 
