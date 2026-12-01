@@ -4,6 +4,7 @@ import { aiEnabled, chatPrompt, parseChatAnswer, addedSkills } from "./ai.js";
 import { discard, onChange, refineApp, setStatus, TRACKED, undoRefine, changed } from "./actions.js";
 import { coachHtml, mountCoach } from "./coach.js";
 import { findJob } from "./jobs.js";
+import { canAutoApply, detect, extInfo, startApplying, ZIP_URL } from "./ext.js";
 import { pattern } from "./match.js";
 import { resumeBlob } from "./pdf.js";
 import * as editor from "./resume-editor.js";
@@ -23,8 +24,11 @@ const pdfName = (a) => `${slug(a.resume.name)}_Resume_${slug(a.job.company || a.
 // ---- pipeline board -------------------------------------------------------------
 
 function card(a) {
+  const auto = a.status === "draft" && canAutoApply(a);
   return html`<li class="kcard" draggable="true" data-id="${a.id}">
-    <a href="#/app/${a.id}" class="row">${ring(a.ai_score, 36)}<div><b>${a.job.title}</b><div class="small muted">${a.job.company}</div></div></a>
+    ${auto ? html`<label class="kpick" title="Include in auto-apply"><input type="checkbox" name="auto" value="${a.id}" checked></label>` : ""}
+    <a href="#/app/${a.id}" class="row">${ring(a.ai_score, 36)}<div><b>${a.job.title}</b><div class="small muted">${a.job.company}</div>
+      ${a.status === "draft" ? html`<span class="badge ${auto ? "ai" : ""}">${auto ? "⚡ auto-fill" : a.channel === "email" ? "✉ email" : "manual"}</span>` : ""}</div></a>
     <div class="row spread small"><span class="muted">${a.status === "draft" ? `tailored ${ago(a.updated_at)}` : `applied ${ago(a.applied_at)}`}</span>
       <select data-move="${a.id}" aria-label="Move to">${["draft", ...TRACKED].map((s) => html`<option value="${s}" ${a.status === s ? "selected" : ""}>${s === "draft" ? "Ready to apply" : label(s)}</option>`)}</select></div>
   </li>`;
@@ -37,15 +41,31 @@ export function pipeline() {
       "When you tailor your resume for a job, it lands here. Move it along as you apply and interview.",
       html`<a class="btn primary" href="#/discover">Find a job to tailor for</a>`)}` };
   }
+  const autoReady = apps.filter((a) => a.status === "draft" && canAutoApply(a));
   return { html: html`
     <div class="row spread"><div><h1>Applications</h1><p class="sub">Drag cards between columns, or use the menu on each card.</p></div>
       <a class="btn" href="#/discover">+ Tailor for another job</a></div>
+    ${autoReady.length ? html`<div class="card autobar row spread"><div><b>⚡ ${autoReady.length} application${autoReady.length > 1 ? "s" : ""} ready to auto-fill</b>
+      <div class="small muted" id="extstate">Checking for the JobPilot Apply extension…</div></div>
+      <button class="primary big" id="autoapply">⚡ Apply with extension</button></div>` : ""}
     <div class="board">${COLUMNS.map(([id, title, statuses]) => {
       const list = apps.filter((a) => statuses.includes(a.status));
       return html`<section class="col" data-col="${id}"><h3>${title} <span class="count">${list.length}</span></h3>
         <ul class="klist">${list.map(card)}</ul>${list.length ? "" : html`<p class="small muted drop-hint">Drop here</p>`}</section>`;
     })}</div>`,
   mount(el) {
+    detect().then((ok) => {
+      const st = el.querySelector("#extstate");
+      if (st) st.innerHTML = ok ? html`Extension connected (v${extInfo().version}). Ticked jobs open one by one; it fills them, the AI answers questions, and it submits when there's no captcha.`.s
+        : html`The extension isn't installed in this browser yet. <a href="#/extension">Install it (2 minutes)</a>.`.s;
+    });
+    el.querySelector("#autoapply")?.addEventListener("click", async (ev) => {
+      const ids = [...el.querySelectorAll("input[name=auto]:checked")].map((c) => c.value);
+      if (!ids.length) { toast("Tick at least one ⚡ application.", "warn"); return; }
+      ev.target.disabled = true;
+      await startApplying(ids);
+      ev.target.disabled = false;
+    });
     el.addEventListener("change", (ev) => {
       const s = ev.target.closest("[data-move]");
       if (s) { setStatus(s.dataset.move, s.value); location.reload(); }
@@ -155,9 +175,13 @@ export function workspace(appId, q) {
         <li><button class="btn" id="dl">⬇ Download your tailored resume</button></li>
         ${a.channel === "email"
           ? html`<li>${ext(gmail, "Open a ready-made Gmail draft ↗", "btn primary")} to <b>${a.apply_target}</b>. The subject and cover letter are filled in.</li><li>Attach the PDF and press Send.</li>`
+          : canAutoApply(a) ? html`<li><button class="primary big" id="extapply">⚡ Apply with the extension</button>
+                 <span class="small muted">It opens the form, fills everything, attaches this resume, lets the AI answer the questions and submits when there's no captcha.</span>
+                 <div class="small" id="extstate"></div></li>
+                 <li class="small muted">Or by hand: <button class="link" id="copyletter">copy the cover letter</button>, ${ext(a.apply_target || job.url, "open the apply page ↗")} and submit, then:</li>`
           : html`<li><button class="btn" id="copyletter">📋 Copy cover letter</button> in case the form asks for one.</li>
                  <li>${ext(a.apply_target || job.url, "Open the apply page ↗", "btn primary")} and submit with your tailored resume.</li>`}
-        <li><button class="primary big" id="applied">✔ I've applied</button></li></ol>
+        <li><button class="${canAutoApply(a) ? "" : "primary big"}" id="applied">✔ I've applied</button></li></ol>
       <details class="small"><summary>Change how to apply</summary><form id="how" class="row"><select name="channel"><option value="email" ${a.channel === "email" ? "selected" : ""}>Email</option>
         <option value="assisted" ${a.channel !== "email" ? "selected" : ""}>Website</option></select><input type="text" name="apply_target" value="${a.apply_target}" class="grow"><button>Save</button></form></details>
       <p class="small"><button class="link danger" id="discard">Discard this application</button></p></div>`
@@ -220,6 +244,10 @@ export function workspace(appId, q) {
         toast("Tailored resume updated from the chat's answer.", "ok"); changed({ app: appId });
       } catch (e) { toast(e.message, "err", 9000); }
     });
+    if (el.querySelector("#extapply")) {
+      detect().then((ok) => { const st = el.querySelector("#extstate"); if (st) st.innerHTML = ok ? "" : html`Needs the JobPilot Apply extension: <a href="#/extension">install it</a>.`.s; });
+      el.querySelector("#extapply").addEventListener("click", () => startApplying([appId]));
+    }
     el.querySelector("#applied")?.addEventListener("click", () => { setStatus(appId, "applied"); toast("Moved to Applied. Good luck! 🍀", "ok"); location.hash = `#/app/${appId}?tab=coach`; });
     el.querySelector("#discard")?.addEventListener("click", () => { if (confirm("Discard this application?")) { discard(appId); location.hash = "#/apps"; } });
     el.querySelector("#how")?.addEventListener("submit", (ev) => {
@@ -234,4 +262,29 @@ export function workspace(appId, q) {
     // Re-render when this application changes (AI refine finished, status changed…).
     return onChange((w) => { if (w.app === appId) window.dispatchEvent(new HashChangeEvent("hashchange")); });
   } };
+}
+
+// ---- extension install page ---------------------------------------------------------
+
+export async function extensionView() {
+  const ok = await detect(1200);
+  const isEdge = /Edg\//.test(navigator.userAgent), isChromium = /Chrome\//.test(navigator.userAgent);
+  const page = isEdge ? "edge://extensions" : "chrome://extensions";
+  return { html: html`<h1>⚡ JobPilot Apply extension</h1>
+    <p class="sub">Fills job application forms for you: your details, the tailored resume, and AI-written answers. It submits automatically when there's
+      no captcha; otherwise you solve the captcha and click Submit. Works on Greenhouse, Lever and Ashby forms (about 80% of the jobs here).</p>
+    ${ok ? html`<div class="callout">✅ Installed and connected (version ${extInfo().version}). Go to <a href="#/apps">Applications</a> and press <b>⚡ Apply with extension</b>.</div>`
+         : !isChromium ? html`<div class="callout warn">This extension works in <b>Google Chrome</b> or <b>Microsoft Edge</b> on a computer. Open JobPilot there to install it.</div>` : ""}
+    <div class="card"><h2 class="m0">Install (about 2 minutes)</h2><ol class="steps">
+      <li><a class="btn primary" href="${ZIP_URL}" download>⬇ Download the extension (.zip)</a> and unzip it (double-click the file). You get a folder called <code>jobpilot-extension</code>.</li>
+      <li>Open <code>${page}</code> in a new tab (copy it into the address bar).</li>
+      <li>Switch on <b>Developer mode</b> (top right).</li>
+      <li>Click <b>Load unpacked</b> and choose the <code>jobpilot-extension</code> folder.</li>
+      <li>Click the puzzle icon 🧩 in the toolbar and pin <b>JobPilot Apply</b>. Then reload this page.</li></ol>
+      <p class="small muted">Chrome may show a “Developer mode extensions” notice at startup; that's normal for extensions installed this way. To update later, download the new zip,
+        replace the folder, and press ↻ on the extension card.</p></div>
+    <div class="card"><h2 class="m0">Before your first run</h2><ul>
+      <li>Fill in <a href="#/settings?focus=answers">Settings → Application answers</a> (notice period, CTC, work authorisation…). The extension uses them for form questions.</li>
+      <li>Connect an AI in <a href="#/settings?focus=ai">Settings</a> so it can answer questions like “Why do you want to join us?”.</li>
+      <li>Auto-submit is on by default. Turn it off any time in the extension's toolbar popup.</li></ul></div>` };
 }

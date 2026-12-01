@@ -15,6 +15,11 @@ const DEFAULT_SETTINGS = {
   minKeyword: 15,
   postedWithinDays: 30,
   autoPicks: true,            // let the AI score your best keyword matches automatically
+  answers: {                  // used by the JobPilot Apply extension to fill application forms
+    noticePeriod: "", currentCtc: "", expectedCtc: "", totalExperience: "", location: "", earliestStart: "",
+    authorizedIndia: "Yes", needSponsorship: "No", willingToRelocate: "Yes", willingOffice: "Yes",
+    howHeard: "Company website", gender: "Prefer not to say",
+  },
 };
 
 function read(key, fallback) {
@@ -44,7 +49,11 @@ write("lastvisit", new Date().toISOString());
 export const store = {
   prevVisit: PREV_VISIT,
 
-  get settings() { return { ...DEFAULT_SETTINGS, ...migrateSettings(read("settings", {})) }; },
+  get settings() {
+    const s = { ...DEFAULT_SETTINGS, ...migrateSettings(read("settings", {})) };
+    s.answers = { ...DEFAULT_SETTINGS.answers, ...(s.answers || {}) };
+    return s;
+  },
   saveSettings(s) { write("settings", s); },
   patchSettings(p) { this.saveSettings({ ...this.settings, ...p }); },
 

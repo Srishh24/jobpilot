@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { width: 300px; margin: 0; font: 13px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; color: #172033; }
+  header { background: #0f172a; color: #fff; padding: 12px 14px; font-weight: 700; }
+  header small { display: block; color: #94a3b8; font-weight: 500; }
+  main { padding: 12px 14px; }
+  .box { background: #f4f6fb; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+  label { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
+  label small { color: #687387; display: block; }
+  input[type=number] { width: 52px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; border-radius: 8px; padding: 6px 10px; border: 1px solid #d5dae3; background: #fff; cursor: pointer; }
+  button.go { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+  a { color: #4f46e5; }
+</style>
+</head>
+<body>
+<header>🧭 JobPilot Apply <small id="ver"></small></header>
+<main>
+  <div class="box" id="state">Loading…</div>
+  <div class="row" id="ctl"></div>
+  <h4 style="margin:14px 0 4px">Options</h4>
+  <label><input type="checkbox" id="autoSubmit"><span>Submit automatically when there's no captcha and nothing is missing
+    <small>A countdown with Cancel appears first.</small></span></label>
+  <label><span style="flex:1">Countdown before auto-submit (seconds)</span><input type="number" id="delaySeconds" min="2" max="60"></label>
+  <label><input type="checkbox" id="autoConsent"><span>Tick privacy/terms consent boxes
+    <small>Never marketing, SMS or job-alert boxes.</small></span></label>
+  <p><a href="https://srishh24.github.io/jobpilot/#/apps" target="_blank">Open JobPilot →</a></p>
+</main>
+<script src="popup.js"></script>
+</body>
+</html>

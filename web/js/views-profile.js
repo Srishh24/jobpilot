@@ -227,6 +227,16 @@ export async function settingsView(q) {
         <div class="grid2"><div><label>Min keyword match</label><input type="number" name="minKeyword" value="${s.minKeyword}" min="0" max="100"></div>
           <div><label>Posted within (days)</label><input type="number" name="postedWithinDays" value="${s.postedWithinDays}" min="0"></div></div></div>
     </section>
+    <section class="card ${q.get("focus") === "answers" ? "focus" : ""}" id="answers"><h2 class="m0">⚡ Application answers</h2>
+      <p class="small">The <a href="#/extension">JobPilot Apply extension</a> uses these to answer common form questions. Leave blank anything you'd rather answer yourself.</p>
+      <div class="grid2">
+        ${[["noticePeriod", "Notice period", "30 days"], ["totalExperience", "Total experience (years)", "3"], ["currentCtc", "Current CTC", "8 LPA"],
+           ["expectedCtc", "Expected CTC", "12 LPA"], ["location", "Current location", "Noida, Uttar Pradesh"], ["earliestStart", "Earliest start date", "Immediately / 1 Jan 2027"],
+           ["howHeard", "How did you hear about us?", "Company website"], ["gender", "Gender (diversity questions)", "Prefer not to say"]]
+          .map(([k, l, ph]) => html`<div><label>${l}</label><input type="text" name="ans_${k}" value="${s.answers[k] || ""}" placeholder="${ph}"></div>`)}
+        ${[["authorizedIndia", "Authorised to work in India?"], ["needSponsorship", "Need visa sponsorship?"], ["willingToRelocate", "Willing to relocate?"], ["willingOffice", "OK to work from the office?"]]
+          .map(([k, l]) => html`<div><label>${l}</label><select name="ans_${k}">${["Yes", "No", ""].map((v) => html`<option value="${v}" ${(s.answers[k] || "") === v ? "selected" : ""}>${v || "Ask me"}</option>`)}</select></div>`)}
+      </div></section>
     <section class="card"><h2 class="m0">🔴 Live search (optional)</h2>
       <p class="small">Search LinkedIn, Naukri, Indeed and Glassdoor listings for any role and city, any time, through Google for Jobs. Shared jobs already include a daily search; this is for your own extra searches.</p>
       <label>JSearch key (${ext("https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch", "free at RapidAPI")}, about 200 searches/month)</label>
@@ -247,7 +257,8 @@ export async function settingsView(q) {
         rapidapiKey: String(d.get("rapidapiKey")).trim(), autoPicks: d.get("autoPicks") === "on",
         ...Object.fromEntries(["geminiFast", "geminiSmart", "claudeFast", "claudeSmart"].map((k) => [k, String(d.get(k) || "").trim()])),
         regions: d.getAll("regions").map(String), targetRoles: list(d.get("targetRoles"), "\n"), excludeTitle: list(d.get("excludeTitle"), ","),
-        minKeyword: Number(d.get("minKeyword")), postedWithinDays: Number(d.get("postedWithinDays")) };
+        minKeyword: Number(d.get("minKeyword")), postedWithinDays: Number(d.get("postedWithinDays")),
+        answers: Object.fromEntries(Object.keys(cur.answers).map((k) => [k, String(d.get(`ans_${k}`) ?? cur.answers[k]).trim()])) };
     };
     f.addEventListener("submit", (ev) => { ev.preventDefault(); store.saveSettings(collect()); clearScores(); changed({ settings: true }); toast("Settings saved.", "ok"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
     el.querySelectorAll("[data-test]").forEach((b) => b.addEventListener("click", async () => {

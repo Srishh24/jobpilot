@@ -6,7 +6,7 @@ on:
   workflow_dispatch: {}             # "Run workflow" button in the Actions tab
   push:
     branches: [main]
-    paths: ["web/**", "collector/**", "app/sources.py", "app/matching.py", ".github/workflows/update-jobs.yml"]
+    paths: ["web/**", "extension/**", "collector/**", "app/sources.py", "app/matching.py", ".github/workflows/update-jobs.yml"]
 
 permissions:
   contents: read
@@ -39,6 +39,11 @@ jobs:
           JOOBLE_KEY: ${{ secrets.JOOBLE_KEY }}
           JOBPILOT_DATA_DIR: ${{ runner.temp }}/jobpilot
         run: uv run --frozen python -m collector.collect --out web/data --previous "${{ steps.pages.outputs.base_url }}/data"
+
+      - name: Package the browser extension
+        run: |
+          mkdir -p "$RUNNER_TEMP/ext" && cp -r extension "$RUNNER_TEMP/ext/jobpilot-extension"
+          (cd "$RUNNER_TEMP/ext" && zip -qr "$GITHUB_WORKSPACE/web/jobpilot-extension.zip" jobpilot-extension -x '*.DS_Store')
 
       - uses: actions/upload-pages-artifact@v5
         with:

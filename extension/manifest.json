@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "JobPilot Apply",
+  "version": "0.1.0",
+  "description": "Fills job application forms from your JobPilot resume and answers, so you only check and submit.",
+  "permissions": ["storage", "tabs", "unlimitedStorage"],
+  "host_permissions": [
+    "https://job-boards.greenhouse.io/*",
+    "https://boards.greenhouse.io/*",
+    "https://jobs.lever.co/*",
+    "https://jobs.ashbyhq.com/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://api.anthropic.com/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "JobPilot Apply" },
+  "content_scripts": [
+    {
+      "matches": ["https://srishh24.github.io/jobpilot/*", "http://127.0.0.1:8090/*", "http://localhost:8090/*"],
+      "js": ["bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://job-boards.greenhouse.io/*", "https://boards.greenhouse.io/*", "https://jobs.lever.co/*", "https://jobs.ashbyhq.com/*"],
+      "js": ["fill.js", "apply.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}

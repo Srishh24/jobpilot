@@ -10,6 +10,7 @@ Finds jobs across company career sites and job portals, scores them against your
 |---|---|---|
 | `web/` | GitHub Pages | The website: resume builder, job feed, review queue, applied-jobs tracker. Static HTML/JS; your data lives in your browser's storage. |
 | `collector/` | GitHub Actions, every 6 hours | Collects jobs from about 70 company career sites (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Workday) and, when keys are set, JSearch (Google for Jobs: LinkedIn, Naukri, Indeed, Glassdoor…), Adzuna and Jooble. Publishes them as `data/jobs-<region>.json` with the site. |
+| `extension/` | Chrome / Edge | **JobPilot Apply**: opens each queued job's form (Greenhouse, Lever, Ashby), fills your details and saved answers, attaches the tailored PDF, lets the AI answer open questions, and submits when there's no visible captcha (countdown + Cancel; can be turned off in its popup). Install from the site's "Auto-apply extension" page. |
 | `app/` | Your computer (optional) | The original local version, with automatic email sending (SMTP) and form autofill (Playwright). See "Local app" below. |
 
 ## For people using the site
@@ -37,6 +38,9 @@ uv run uvicorn app.main:app --port 8000
 ```
 
 ## Tests
+
+- `uv run python scripts/ext_test.py` tests the extension on fake forms. Add `--real` to fill real Greenhouse, Lever and Ashby forms with submission blocked.
+
 
 ```bash
 uv run python -W ignore scripts/smoke_test.py      # local app (mocks AI, sources, SMTP)

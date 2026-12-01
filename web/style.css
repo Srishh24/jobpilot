@@ -288,3 +288,7 @@ iframe.pdf { width: 100%; height: calc(100vh - 110px); min-height: 600px; border
 .drop .drop-icon { font-size: 30px; }
 .drop input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .drop { position: relative; }
+.kcard { position: relative; }
+.kpick { position: absolute; right: 8px; top: 8px; margin: 0; }
+.kcard .badge { display: inline-block; margin-top: 4px; }
+.autobar { background: linear-gradient(#fff, #fff) padding-box, var(--ai) border-box; border: 2px solid transparent; }

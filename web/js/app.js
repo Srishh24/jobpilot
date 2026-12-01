@@ -5,7 +5,8 @@ import { aiStatus } from "./llm.js";
 import { store } from "./store.js";
 import { busyTasks } from "./ui.js";
 import { html } from "./util.js";
-import { pipeline, workspace } from "./views-apps.js";
+import "./ext.js";
+import { extensionView, pipeline, workspace } from "./views-apps.js";
 import { addView, discover, home } from "./views-jobs.js";
 import { helpView, resumeView, settingsView } from "./views-profile.js";
 
@@ -13,7 +14,7 @@ const root = document.getElementById("app");
 
 const routes = [
   [/^#?\/?$/, home], [/^#\/discover$/, discover], [/^#\/add$/, addView], [/^#\/apps$/, pipeline],
-  [/^#\/app\/([\w-]+)$/, workspace], [/^#\/resume$/, resumeView], [/^#\/settings$/, settingsView], [/^#\/help$/, helpView],
+  [/^#\/app\/([\w-]+)$/, workspace], [/^#\/resume$/, resumeView], [/^#\/settings$/, settingsView], [/^#\/help$/, helpView], [/^#\/extension$/, extensionView],
 ];
 
 // Links from the previous version keep working.
