@@ -59,9 +59,26 @@
   btn.addEventListener("click", () => setTimeout(watchAfterSubmit, 500), { capture: true });
 
   // ---- fill ---------------------------------------------------------------------
+  // These forms are drawn on the server first and only become interactive once their scripts have run.
+  // Filling earlier can be ignored or wiped, so wait until the page's resources stop loading.
+  status("Waiting for the form to finish loading…");
+  {
+    const t0 = Date.now();
+    while (document.readyState !== "complete" && Date.now() - t0 < 10000) await sleep(200);
+    let last = performance.getEntriesByType("resource").length, quiet = 0;
+    while (quiet < 6 && Date.now() - t0 < 12000) { await sleep(250); const n = performance.getEntriesByType("resource").length; if (n === last) quiet++; else { quiet = 0; last = n; } }
+  }
   status("Filling in your details…");
   const F = window.JobPilotFill;
-  const report = await F.fill({ ...me, coverLetter: item.coverLetter, pdf: item.pdf, pdfName: item.pdfName });
+  const jobInIndia = !item.location || /india|noida|gurgaon|gurugram|delhi|ncr|bengaluru|bangalore|hyderabad|pune|mumbai|chennai|kolkata|ahmedabad|chandigarh|mohali|jaipur|remote/i.test(item.location);
+  const fillCtx = { ...me, coverLetter: item.coverLetter, pdf: item.pdf, pdfName: item.pdfName, jobInIndia };
+  const report = await F.fill(fillCtx);
+  // Second pass: put back anything the page reset while it was finishing loading (already-filled fields are skipped).
+  await sleep(1500);
+  const again = await F.fill(fillCtx);
+  report.filled.push(...again.filled);
+  report.resume = report.resume || again.resume;
+  report.todo = again.todo;
   if (SITE !== "greenhouse") await sleep(800);
   let aiNote = "";
   const qs = F.questions();

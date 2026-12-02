@@ -44,7 +44,7 @@ export async function startApplying(appIds) {
   const s = store.settings, st = aiStatus(s);
   const queue = [];
   for (const a of apps) {
-    queue.push({ appId: a.id, url: a.apply_target, title: a.job.title, company: a.job.company, jd: (a.job.description || "").slice(0, 15000),
+    queue.push({ appId: a.id, url: a.apply_target, title: a.job.title, company: a.job.company, location: a.job.location || "", jd: (a.job.description || "").slice(0, 15000),
       resume: a.resume, coverLetter: a.cover_letter, pdf: await toBase64(await resumeBlob(a.resume)),
       pdfName: `${slug(a.resume.name)}_Resume_${slug(a.job.company || a.job.title)}.pdf` });
   }

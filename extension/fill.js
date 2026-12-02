@@ -54,7 +54,12 @@
 
   // ---- what to put where ------------------------------------------------------------
 
-  const urlOf = (v) => { v = (v || "").trim(); return !v || v.startsWith("[") ? "" : /^https?:\/\//.test(v) ? v : `https://${v}`; };
+  // Resumes often keep "[...]" around real details ("[+91-9876543210]"); only template placeholders are skipped.
+  const unwrap = (v, ok) => { const t = String(v || "").trim(); const m = t.match(/^\[(.*)\]$/); const inner = (m ? m[1] : t).trim(); return inner && ok(inner) ? inner : ""; };
+  const phoneOk = (x) => (x.match(/\d/g) || []).length >= 8 && !/x{3,}/i.test(x);
+  const emailOk = (x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x) && !/@example\.(com|org)$/i.test(x) && !/^(you|your|name|email)@/i.test(x);
+  const urlOk = (x) => !/your[-_ ]?(profile|handle|name)|username|handle\]?$/i.test(x) && /\./.test(x);
+  const urlOf = (v) => { const u = unwrap(v, urlOk); return !u ? "" : /^https?:\/\//.test(u) ? u : `https://${u}`; };
   const real = (v) => (v && !String(v).trim().startsWith("[") ? String(v).trim() : "");
 
   function textRules(ctx) {
@@ -70,14 +75,15 @@
       [/first[\s_-]*name|given[\s_-]*name|\bfname\b/, first],
       [/last[\s_-]*name|surname|family[\s_-]*name|\blname\b/, rest.join(" ")],
       [/full[\s_-]*name|^\W*name\W*$|^name\b|your name|_systemfield_name|legal name/, real(p.name), /company|employer|school|college|university|reference|emergency|manager|recruiter|referr?er/],
-      [/e-?mail/, real(c.email)],
-      [/phone|mobile|contact number|\btel\b/, real(c.phone)],
+      [/e-?mail/, unwrap(c.email, emailOk)],
+      [/phone|mobile|contact number|\btel\b/, unwrap(c.phone, phoneOk)],
       [/linked ?in/, urlOf(c.linkedin)],
       [/git ?hub/, urlOf(c.github)],
       [/portfolio|personal (web)?site|website|other (web)?site|blog/, urlOf(c.github)],
       [/current (company|employer|organi[sz]ation)|present employer|most recent (company|employer)|^\W*(company|org|organi[sz]ation)\W*$/, real(job.company)],
       [/current (job )?(title|role|designation|position)|^\W*(job title|designation)\W*$/, real(job.title)],
       [/current location|where are you (currently )?(based|located)|city of residence|^\W*(city|location)\W*$|location-input/, real(a.location) || real(c.location), /relocat|preferred|willing/],
+      [/primary residence|where do you (live|reside)|place of residence|current city/, real(a.location) || real(c.location), /address|postal|pin ?code|zip|street/],
       [/how did you (hear|find|learn)|source of (this )?application|referral source/, real(a.howHeard)],
       [/earliest start|available to start|start date|date of joining/, real(a.earliestStart)],
       [/^\W*(country)\W*$|country of residence/, "India"],
@@ -87,13 +93,15 @@
   // Answers for yes/no and choice questions: [question pattern, answer text]
   function choiceRules(ctx) {
     const a = ctx.answers || {};
+    const heard = [a.howHeard, "Company website", "Careers", "Website", "Online", "Job board", "LinkedIn", "Internet", "Other"].filter(Boolean);
     return [
-      [/authori[sz]ed to work|legally (eligible|authori[sz]ed|allowed)|work permit|right to work|eligible to work/, a.authorizedIndia || "Yes"],
-      [/sponsor/, a.needSponsorship || "No"],
+      // Must come before the authorisation rule: "require a work permit, visa or sponsorship?" is a different question.
+      [/sponsor|(require|need)[^?]{0,70}(visa|work permit|work authori[sz]ation|immigration)/, a.needSponsorship || "No"],
+      [/authori[sz]ed to work|legally (eligible|authori[sz]ed|allowed)|legal right to work|right to work|eligible to work|work permit/, ctx.jobInIndia === false ? "" : (a.authorizedIndia || "Yes")],
       [/relocat/, a.willingToRelocate || "Yes"],
       [/work(ing)? from (the )?office|on-?site|in-?office|hybrid|come to (the )?office/, a.willingOffice || "Yes"],
       [/notice\s*period|how soon can you join|joining/, a.noticePeriod],
-      [/how did you (hear|find|learn)|source/, a.howHeard],
+      [/how did you (hear|find|learn)|source of (this )?(application|referral)|where did you (hear|find|learn)/, heard],
       [/previously (worked|been employed)|ever (worked|been employed) (at|for|with)|former employee|current employee of/, "No"],
       [/related to|relative|family member (works|employed)/, "No"],
       [/18 years|age of 18|at least 18|over 18|older than 18/, "Yes"],
@@ -117,6 +125,7 @@
 
   /** Pick the option that best matches an answer. options: [{text, el}] */
   function bestOption(options, answer) {
+    if (Array.isArray(answer)) { for (const a of answer) { const o = bestOption(options, a); if (o) return o; } return null; }
     const want = norm(answer);
     if (!want) return null;
     const opts = options.filter((o) => norm(o.text) && !/^(select|choose|please select|--)/.test(norm(o.text)));
@@ -138,41 +147,90 @@
 
   // ---- the passes -------------------------------------------------------------------
 
+  const toFile = (b64, name, type) => { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new File([u], name, { type }); };
+  const putFile = (input, file) => { const dt = new DataTransfer(); dt.items.add(file); input.files = dt.files; for (const t of ["input", "change"]) input.dispatchEvent(new Event(t, { bubbles: true })); };
+  const fileInputs = () => [...document.querySelectorAll("input[type=file]")];
+  const pickResumeInput = (inputs) => inputs.find((i) => /resume|\bcv\b/.test(labelOf(i)) && !/cover/.test(labelOf(i))) || (inputs.length === 1 && !/cover/.test(labelOf(inputs[0])) ? inputs[0] : inputs.find((i) => !/cover/.test(labelOf(i))));
+
+  // The form usually swaps the file input for the file's name once the upload works; some (Lever) keep the input.
+  async function resumeLanded(input, name) {
+    for (let t = 0; t < 9000; t += 250) {
+      if ((document.body.innerText || "").includes(name)) return true;
+      if (t >= 2500 && document.contains(input) && input.files?.length) return true; // Lever keeps the file in the input
+      await sleep(250);
+    }
+    return document.contains(input) && !!input.files?.length;
+  }
+
   async function attachFiles(ctx, report) {
-    const inputs = [...document.querySelectorAll("input[type=file]")];
-    if (!inputs.length || !ctx.pdf) return;
-    const toFile = (b64, name, type) => { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new File([u], name, { type }); };
-    const put = (input, file) => { const dt = new DataTransfer(); dt.items.add(file); input.files = dt.files; for (const t of ["input", "change"]) input.dispatchEvent(new Event(t, { bubbles: true })); };
-    const resumeInput = inputs.find((i) => /resume|\bcv\b/.test(labelOf(i)) && !/cover/.test(labelOf(i))) || (inputs.length === 1 ? inputs[0] : inputs.find((i) => !/cover/.test(labelOf(i))));
-    if (resumeInput && !resumeInput.files?.length) { put(resumeInput, toFile(ctx.pdf, ctx.pdfName, "application/pdf")); report.resume = true; }
-    const coverInput = inputs.find((i) => i !== resumeInput && /cover/.test(labelOf(i)));
-    if (coverInput && ctx.coverLetter && !coverInput.files?.length) {
-      put(coverInput, new File([ctx.coverLetter], ctx.pdfName.replace(/Resume/, "Cover_Letter").replace(/\.pdf$/, ".txt"), { type: "text/plain" }));
+    if (!ctx.pdf) return;
+    const file = toFile(ctx.pdf, ctx.pdfName, "application/pdf");
+    for (let attempt = 0; attempt < 2 && !report.resume; attempt++) {
+      const input = pickResumeInput(fileInputs());
+      if (!input) { if ((document.body.innerText || "").includes(ctx.pdfName)) report.resume = true; break; } // already attached
+      if (input.files?.length) { report.resume = true; break; }
+      putFile(input, file);
+      report.resume = await resumeLanded(input, ctx.pdfName);
+    }
+    const cover = fileInputs().find((i) => /cover/.test(labelOf(i)));
+    if (cover && ctx.coverLetter && !cover.files?.length) {
+      putFile(cover, new File([ctx.coverLetter], ctx.pdfName.replace(/Resume/, "Cover_Letter").replace(/\.pdf$/, ".txt"), { type: "text/plain" }));
       report.filled.push("cover letter (file)");
     }
-    if (report.resume) await sleep(2500); // Lever and Ashby read the resume and prefill fields
   }
 
   const isCombo = (el) => el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete") || !!el.closest("[class*='select__control'], [class*='Select-control']");
+  const controlOf = (input) => input.closest("[class*='select__control'], [class*='Select-control']");
+
+  // The open menu's options for THIS dropdown only (pages also hide other lists, e.g. the phone-country picker).
+  function comboOptions(input) {
+    const box = controlOf(input);
+    let opts = [];
+    const lbId = input.getAttribute("aria-controls");
+    const lb = lbId && document.getElementById(lbId);
+    if (lb) opts = [...lb.querySelectorAll("[role=option]")];
+    if (!opts.length && box?.parentElement) opts = [...box.parentElement.querySelectorAll("[role=option], [class*='select__option']")];
+    if (!opts.length && !box) opts = [...document.querySelectorAll("[role=option]")].filter((o) => !o.closest("[class*='iti__']"));
+    return opts.filter(visible);
+  }
+  async function waitOptions(input, ms) {
+    for (let t = 0; t < ms; t += 100) { const o = comboOptions(input); if (o.length) return o; await sleep(100); }
+    return [];
+  }
+  async function openCombo(input) {
+    input.scrollIntoView({ block: "center" });
+    input.focus({ preventScroll: true });
+    // Keyboard open works for react-select; a plain mousedown does not always.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, which: 40, bubbles: true, cancelable: true }));
+    let opts = await waitOptions(input, 700);
+    if (!opts.length) {
+      const c = controlOf(input) || input;
+      for (const t of ["pointerdown", "mousedown", "mouseup", "click"]) c.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, button: 0 }));
+      opts = await waitOptions(input, 700);
+    }
+    return opts;
+  }
+  const closeCombo = (input) => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true })); input.blur(); };
 
   async function pickCombo(input, answer) {
-    const control = input.closest("[class*='select__control'], [class*='Select-control']") || input;
-    control.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    input.focus();
-    await sleep(150);
-    let options = [...document.querySelectorAll("[role=option], [class*='select__option']")].filter(visible);
-    let opt = bestOption(options.map((el) => ({ text: el.innerText, el })), answer);
-    if (!opt) {
-      setValue(input, String(answer).split(/[,(]/)[0].trim());
-      await sleep(400);
-      options = [...document.querySelectorAll("[role=option], [class*='select__option']")].filter(visible);
-      opt = bestOption(options.map((el) => ({ text: el.innerText, el })), answer) || (options.length === 1 ? { el: options[0] } : null);
+    const wants = [].concat(answer).filter(Boolean);
+    if (!wants.length) return false;
+    let options = await openCombo(input);
+    const toOpts = (els) => els.map((el) => ({ text: el.innerText, el }));
+    let opt = bestOption(toOpts(options), wants);
+    if (!opt && (options.length > 12 || !options.length)) { // long list (countries) or search-as-you-type: narrow it by typing
+      setValue(input, String(wants[0]).split(/[,(]/)[0].trim());
+      await sleep(500);
+      options = comboOptions(input);
+      opt = bestOption(toOpts(options), wants) || (options.length === 1 ? { el: options[0] } : null);
     }
-    if (!opt) { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); input.blur(); return false; }
-    opt.el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    if (!opt) { closeCombo(input); return false; }
+    for (const t of ["pointerdown", "mousedown", "mouseup"]) opt.el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, button: 0 }));
     opt.el.click();
-    await sleep(120);
-    return true;
+    await sleep(200);
+    if (comboHasValue(input)) return true;
+    closeCombo(input);
+    return false;
   }
 
   const comboHasValue = (input) => {
@@ -189,7 +247,7 @@
     for (const el of document.querySelectorAll("input, textarea")) {
       const type = (el.type || "text").toLowerCase();
       if (["hidden", "submit", "button", "image", "reset", "password", "file", "checkbox", "radio", "search"].includes(type)) continue;
-      if (el.disabled || el.readOnly || !visible(el) || /captcha/.test(el.name || "")) continue;
+      if (el.disabled || el.readOnly || !visible(el) || /captcha/.test(el.name || "") || /requiredInput/.test(el.className || "")) continue;
       const label = labelOf(el);
       if (isCombo(el)) {
         if (comboHasValue(el)) continue;
@@ -232,7 +290,7 @@
       if (cb.checked || cb.disabled) continue;
       const label = labelOf(cb);
       if (ctx.options?.autoConsent && /privacy|terms|consent|i agree|i acknowledge|i confirm|i certify|data (protection|processing)|gdpr|information (provided|is) (true|accurate)/.test(label)
-          && !/marketing|newsletter|text message|sms|whatsapp|other (job|opportunit)|future (job|opportunit)|job alerts?|talent (community|network)/.test(label)) {
+          && !/marketing|newsletter|text message|sms|whatsapp|other (job|opportunit)|future (job|opportunit)|job alerts?|talent (community|network)|demographic|diversity|eeo|self-identif|sensitive|special categor|race|ethnic|disabilit|veteran|gender/.test(label)) {
         (cb.labels?.[0] || cb).click(); report.consent.push(label.slice(0, 60));
       } else if (isRequired(cb, label)) { mark(cb.closest("label") || cb, "todo"); report.todo.push(label.slice(0, 70)); }
     }
@@ -244,7 +302,7 @@
     const out = [];
     let n = 0;
     for (const el of document.querySelectorAll("textarea, input[type=text], input:not([type])")) {
-      if (el.disabled || el.readOnly || !visible(el) || isCombo(el) || (el.value && el.value.trim()) || /captcha/.test(el.name || "")) continue;
+      if (el.disabled || el.readOnly || !visible(el) || isCombo(el) || (el.value && el.value.trim()) || /captcha/.test(el.name || "") || /requiredInput|iti__/.test(el.className || "")) continue;
       const label = labelOf(el);
       const q = label.replace(/\s+\*$/, "");
       const open = el.tagName === "TEXTAREA" || /\?|describe|tell us|why|explain|what|how/.test(q);
@@ -273,7 +331,7 @@
     const miss = [];
     for (const el of document.querySelectorAll("input, textarea, select")) {
       const type = (el.type || "").toLowerCase();
-      if (["hidden", "submit", "button", "file"].includes(type) || el.disabled || !visible(el)) continue;
+      if (["hidden", "submit", "button", "file", "search"].includes(type) || el.disabled || !visible(el) || /requiredInput|iti__/.test(el.className || "")) continue;
       const label = labelOf(el);
       if (!isRequired(el, label)) continue;
       if (type === "radio") { const g = document.querySelectorAll(`input[type=radio][name="${CSS.escape(el.name)}"]`); if (![...g].some((r) => r.checked)) miss.push(groupLabel(el)); continue; }

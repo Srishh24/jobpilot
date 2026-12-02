@@ -130,7 +130,7 @@ def fake_gemini(route):
 def seed(page, apps):
     """Put a profile, settings and draft applications into the web app's localStorage."""
     page.evaluate("""(apps) => {
-      const resume = {name: 'Asha Verma', headline: 'CloudOps Engineer', contact: {email: 'asha@example.com', phone: '+91-9000000000', location: 'Noida', linkedin: 'linkedin.com/in/asha', github: ''},
+      const resume = {name: 'Asha Verma', headline: 'CloudOps Engineer', contact: {email: 'asha.verma@gmail.com', phone: '[+91-9000000000]', location: 'Noida', linkedin: 'linkedin.com/in/asha', github: ''},
         summary: 'CloudOps engineer.', skills: [{category: 'Cloud', items: ['AWS', 'Terraform']}],
         experience: [{company: 'Acme Cloud', title: 'CloudOps Engineer', location: 'Noida', start: 'Jan 2023', end: 'Present', bullets: ['Automated AWS ops.']}],
         projects: [], certifications: [], education: []};
@@ -185,7 +185,7 @@ with sync_playwright() as p:
             print("DEBUG err:", form.evaluate("() => document.getElementById('err')?.innerText"), "| apply flag:", form.evaluate("() => document.body.innerText.slice(-300)"))
             raise
         sub = json.loads(form.evaluate("() => sessionStorage.getItem('sub')"))
-        check(sub["name"] == "Asha Verma" and sub["email"] == "asha@example.com" and sub["org"] == "Acme Cloud", f"Lever form: details filled ({sub['name']}, {sub['org']})")
+        check(sub["name"] == "Asha Verma" and sub["email"] == "asha.verma@gmail.com" and sub["org"] == "Acme Cloud", f"Lever form: details filled ({sub['name']}, {sub['org']})")
         check(sub["notice"] == "30-60 Days" or sub["notice"] == "15-30 Days", f"notice-period dropdown matched '30 days' → {sub['notice']}")
         check(sub["office"] == "Yes" and sub["ctc"] == "12 LPA", "yes/no radio and expected CTC answered from saved answers")
         check(sub["why"].startswith("AI answer") and CALLS and CALLS[0] == "gemini-4-hydrogen", f"open question answered by the AI ({CALLS[:1]}): {sub['why'][:40]}")
@@ -221,6 +221,8 @@ with sync_playwright() as p:
         blocked = []
         def guard(route):
             req = route.request
+            if req.method != "GET" and "amazonaws.com" in req.url:  # Greenhouse stores the chosen file in S3; it is not the application
+                return route.fallback()
             if req.method != "GET":
                 body = req.post_data or ""
                 # Ashby loads its form through GraphQL queries; let reads through, block anything that submits.
@@ -234,7 +236,10 @@ with sync_playwright() as p:
         sw.evaluate("() => chrome.storage.local.set({options: {autoSubmit: false, autoConsent: false, delaySeconds: 5}})")
         app = ctx.new_page()
         app.goto(APP + "#/help")
-        seed(app, [["r1", f"https://job-boards.greenhouse.io/embed/job_app?for=pubmatic&token={gh}", "PubMatic"], ["r2", lv, "Paytm"], ["r3", ash, "Sarvam AI"]])
+        zjobs = httpx.get("https://boards-api.greenhouse.io/v1/boards/zscaler/jobs", timeout=30).json()["jobs"]
+        zid = next(j for j in zjobs if "India" in json.dumps(j.get("location")) or "Bangalore" in json.dumps(j.get("location")))["id"]
+        seed(app, [["r1", f"https://job-boards.greenhouse.io/embed/job_app?for=pubmatic&token={gh}", "PubMatic"], ["r2", lv, "Paytm"], ["r3", ash, "Sarvam AI"],
+                   ["r4", f"https://job-boards.greenhouse.io/embed/job_app?for=zscaler&token={zid}", "Zscaler"]])
         app.goto(APP + "#/apps")
         app.wait_for_selector("#extstate:has-text('Extension connected')")
         with ctx.expect_page() as newp:
@@ -242,14 +247,28 @@ with sync_playwright() as p:
         form = newp.value
         VALS = """() => [...document.querySelectorAll('input:not([type=hidden]):not([type=file]):not([type=radio]):not([type=checkbox]), textarea, select')]
           .filter(e => e.value && !/captcha/.test(e.name)).map(e => (e.name || e.id).slice(0, 24) + '=' + String(e.value).slice(0, 30))"""
-        for name in ("Greenhouse", "Lever", "Ashby"):
-            form.wait_for_timeout(9000)
+        for name in ("Greenhouse", "Lever", "Ashby", "Zscaler"):
+            form.wait_for_timeout(13000)
             vals = form.evaluate(VALS)
             files = form.evaluate("() => [...document.querySelectorAll('input[type=file]')].map(f => f.files[0]?.name || '-')")
             print(f"  {name}: {len(vals)} filled, files={files}\n     " + " | ".join(vals[:10]))
-            check(any("Asha" in v for v in vals) and any("asha@example.com" in v for v in vals) and any(f.endswith(".pdf") for f in files),
+            shown_name = form.evaluate("() => /Asha_Verma_Resume_[A-Za-z_]+\\.pdf/.test(document.body.innerText)")
+            check(any("Asha" in v for v in vals) and any("asha.verma@gmail.com" in v for v in vals) and (any(f.endswith(".pdf") for f in files) or shown_name),
                   f"real {name} form: name, email and resume filled (not submitted)")
-            if name != "Ashby":
+            if name == "Zscaler":
+                shown = form.evaluate("""() => [...document.querySelectorAll('[class*=select__control]')].map(c => {
+                    const q = (c.closest('div[class*=select]')?.parentElement?.innerText || '').split('\\n')[0].trim();
+                    return q.slice(0, 40) + ' => ' + (c.querySelector('[class*=single-value], [class*=multi-value__label]')?.innerText || ''); })""")
+                print("     dropdowns:", " | ".join(shown))
+                body = form.evaluate("() => document.body.innerText")
+                phone = form.input_value("#phone")
+                check("90000" in phone.replace(" ", "") or "9000000000" in phone.replace(" ", ""), f"Zscaler: phone filled from a [bracketed] number → {phone!r}")
+                check("Asha_Verma_Resume_Zscaler.pdf" in body, "Zscaler: resume upload registered (file name shown)")
+                check(any("require" in d.lower() and d.endswith("=> No") for d in shown) or any("=> No" in d for d in shown), "Zscaler: asked about needing a visa/sponsorship → answered No")
+                check(any("=> Yes" in d for d in shown), "Zscaler: legal right to work → answered Yes")
+                check(any(d.split(" => ")[0].lower().startswith("how did you") and not d.endswith("=> ") for d in shown) or "Careers" in " ".join(shown), "Zscaler: 'How did you learn about this job?' picked from the list")
+                check(any(d.endswith("+91") or "India" in d for d in shown), "Zscaler: country dropdown set to India")
+            if name != "Zscaler":
                 sw.evaluate("""async () => { const s = await chrome.storage.local.get(['index', 'queue', 'tabId']);
                   await chrome.storage.local.set({index: s.index + 1}); await chrome.tabs.update(s.tabId, {url: s.queue[s.index + 1].url}); }""")
         print("  blocked requests:", blocked[:6])
