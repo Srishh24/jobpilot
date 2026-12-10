@@ -10,9 +10,10 @@ const DEFAULT_SETTINGS = {
   geminiFast: "", geminiSmart: "", claudeFast: "", claudeSmart: "",   // blank = provider default
   rapidapiKey: "",
   regions: ["ncr", "remote"],
-  targetRoles: ["CloudOps Engineer", "AWS Cloud Engineer", "DevOps Engineer", "Cloud Automation Engineer", "AI Automation Engineer", "AWS Data Engineer"],
+  targetRoles: ["AI Engineer", "Generative AI Engineer", "Machine Learning Engineer", "Python Developer", "LLM Engineer", "Data Scientist", "AI Research Associate"],
   excludeTitle: ["director", "head of", "principal", "vice president", "vp", "intern", "sales"],
   minKeyword: 15,
+  minAiScore: 55,             // with AI on, Discover lists only jobs the AI rated at least this high
   postedWithinDays: 30,
   autoPicks: true,            // let the AI score your best keyword matches automatically
   answers: {                  // used by the JobPilot Apply extension to fill application forms

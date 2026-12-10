@@ -15,8 +15,8 @@ export const ALIASES = {
   "microsoft excel": ["excel"], "power bi": ["powerbi"],
 };
 
-const TITLE_HINTS = ["cloud", "aws", "devops", "sre", "site reliability", "automation", "cloudops", "infrastructure",
-  "platform", "data engineer", "ai engineer", "mlops", "genai", "it operations"];
+// Role words come from your own target roles and resume headline, so nobody is nudged toward one field.
+const GENERIC_WORDS = ["engineer", "developer", "manager", "senior", "analyst", "associate", "specialist", "lead", "junior"];
 
 const reCache = new Map();
 export function pattern(term) {
@@ -32,7 +32,55 @@ export function allSkills(resume) {
   return (resume?.skills || []).flatMap((g) => g.items || []).filter(Boolean);
 }
 
-/** Returns {score 0-100, matched skills}. 8 points per matched skill, +20 for a related title. */
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+function monthIndex(text, fallbackNow) {
+  const t = String(text || "").toLowerCase().replace(/[\[\]]/g, "").trim();
+  if (!t) return null;
+  if (/present|current|now|ongoing/.test(t)) return fallbackNow;
+  const y = t.match(/(19|20)\d{2}/);
+  if (!y) return null;
+  const m = MONTHS.findIndex((x) => t.includes(x));
+  return Number(y[0]) * 12 + (m < 0 ? 0 : m);
+}
+
+/** Years of professional experience: from the dates in the resume's experience entries, else the "total experience" answer. */
+export function candidateYears(resume, settings) {
+  const now = new Date().getFullYear() * 12 + new Date().getMonth();
+  const spans = (resume?.experience || []).map((x) => [monthIndex(x.start, now), monthIndex(x.end, now)]).filter(([a, b]) => a !== null && b !== null && b >= a)
+    .sort((p, q) => p[0] - q[0]);
+  let months = 0, end = -1;
+  for (const [a, b] of spans) { const from = Math.max(a, end); if (b > from) months += b - from; end = Math.max(end, b); }
+  if (months) return Math.round((months / 12) * 10) / 10;
+  const typed = parseFloat(String(settings?.answers?.totalExperience || "").replace(/[^0-9.]/g, ""));
+  return Number.isFinite(typed) ? typed : null;
+}
+
+/** The minimum years of experience a job asks for (first "N years" / "N-M years" / "N+ years" near the word experience). */
+export function requiredYears(text) {
+  const t = String(text || "").toLowerCase();
+  const re = /(\d{1,2})(?:\s*(?:\+|-|\u2013|to)\s*(\d{1,2}))?\s*\+?\s*(?:years?|yrs?)\b/g;
+  let m;
+  while ((m = re.exec(t))) {
+    const around = t.slice(Math.max(0, m.index - 60), m.index + m[0].length + 60);
+    if (/experience|exp\b/.test(around)) return Number(m[1]);
+  }
+  return null;
+}
+
+const SENIOR_TITLE = /\b(senior|sr\.?|lead|staff|principal|architect|manager)\b/;
+
+/** Points to take off when the job asks for more experience than you have. */
+export function experiencePenalty(resume, settings, title, description) {
+  const have = candidateYears(resume, settings);
+  if (have === null) return { penalty: 0, have, need: null };
+  const need = requiredYears(description);
+  let penalty = 0;
+  if (need !== null) penalty = need - have > 1 ? Math.min(45, Math.round((need - have - 1) * 15)) : 0;
+  else if (have < 4 && SENIOR_TITLE.test((title || "").toLowerCase())) penalty = 15;
+  return { penalty, have, need };
+}
+
+/** Returns {score 0-100, matched skills}. 8 points per matched skill, +20 for a related title, minus an experience-gap penalty. */
 export function keywordMatch(resume, settings, title, description) {
   const text = `${title}\n${description}`.toLowerCase();
   const matched = [];
@@ -43,10 +91,11 @@ export function keywordMatch(resume, settings, title, description) {
     if (terms.some((t) => pattern(t).test(text))) matched.push(skill);
   }
   const t = (title || "").toLowerCase();
-  const roles = (settings.targetRoles || []).map((r) => r.toLowerCase());
-  const roleWords = roles.flatMap((r) => r.split(/\s+/)).filter((w) => w.length > 3 && !["engineer", "manager", "senior", "analyst"].includes(w));
-  const related = TITLE_HINTS.some((h) => t.includes(h)) || roles.some((r) => t.includes(r)) || roleWords.some((w) => pattern(w).test(t));
-  return { score: Math.min(100, matched.length * 8 + (related ? 20 : 0)), matched };
+  const roles = [...(settings.targetRoles || []), ...String(resume?.headline || "").split("|")].map((r) => r.trim().toLowerCase()).filter((r) => r.length > 2);
+  const roleWords = roles.flatMap((r) => r.split(/\s+/)).filter((w) => w.length > 3 && !GENERIC_WORDS.includes(w));
+  const related = roles.some((r) => t.includes(r)) || roleWords.some((w) => pattern(w).test(t));
+  const exp = experiencePenalty(resume, settings, title, description);
+  return { score: Math.max(0, Math.min(100, matched.length * 8 + (related ? 20 : 0) - exp.penalty)), matched, experience: exp };
 }
 
 export function titleExcluded(title, settings) {

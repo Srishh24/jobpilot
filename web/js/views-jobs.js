@@ -134,6 +134,9 @@ function jobCard(r, selected) {
 }
 
 const analyzing = new Set();
+const gateText = (left, min) => left
+  ? `Showing only jobs the AI rated ${min}+ for you. Checking ${left} more job${left > 1 ? "s" : ""}…`
+  : `Showing only jobs the AI rated ${min}+ for you.`;
 
 function insight(job, st) {
   const s = store.settings, a = st.analysis;
@@ -214,31 +217,43 @@ export async function discover(q) {
   const regionIds = Object.keys(meta.regions || {});
   const region = q.get("region") || "";
   const regions = region ? [region] : s.regions;
-  let rows = await rowsFor(s, regions);
+  const st = aiStatus(s);
+  // With AI on, "For you" lists only jobs the AI has already rated at or above the minimum.
+  // Jobs not yet rated are checked in the background and appear once they pass.
+  const gate = st.on && s.autoPicks && !!store.profile;
   const text = (q.get("q") || "").toLowerCase(), src = q.get("src") || "", sort = q.get("sort") || "best";
-  const show = q.get("show") || "open", min = q.has("min") ? Number(q.get("min")) : s.minKeyword;
-  const counts = { open: rows.filter((r) => open(r) && r.kw >= min).length, skipped: rows.filter((r) => r.status === "skipped").length,
-    applied: rows.filter((r) => ["queued", "applied"].includes(r.status)).length };
-  rows = rows.filter((r) => (show === "open" ? open(r) && r.kw >= min : show === "skipped" ? r.status === "skipped" : show === "applied" ? ["queued", "applied"].includes(r.status) : true));
-  if (src) rows = rows.filter((r) => (src === "boards" ? isBoard(r.j.source) : r.j.source === src));
-  if (text) rows = rows.filter((r) => `${r.j.title} ${r.j.company} ${r.j.location} ${r.j.description}`.toLowerCase().includes(text));
+  const show = q.get("show") || "open", min = q.has("min") ? Number(q.get("min")) : gate ? s.minAiScore : s.minKeyword;
   const by = { best: (a, b) => b.best - a.best || b.kw - a.kw, newest: (a, b) => (b.j.first_seen || "").localeCompare(a.j.first_seen || "") || b.kw - a.kw,
     kw: (a, b) => b.kw - a.kw };
-  rows.sort(by[sort] || by.best);
+  const passes = (r) => open(r) && (gate ? r.ai !== null && r.ai >= min : r.kw >= min);
+  const waiting = (r) => gate && open(r) && r.ai === null && !r.st.error && r.kw >= s.minKeyword;
+  const filterRows = (all) => {
+    let out = all.filter((r) => (show === "open" ? passes(r) : show === "skipped" ? r.status === "skipped" : show === "applied" ? ["queued", "applied"].includes(r.status) : true));
+    if (src) out = out.filter((r) => (src === "boards" ? isBoard(r.j.source) : r.j.source === src));
+    if (text) out = out.filter((r) => `${r.j.title} ${r.j.company} ${r.j.location} ${r.j.description}`.toLowerCase().includes(text));
+    return out.sort(by[sort] || by.best);
+  };
+  const pendingOf = (all) => all.filter(waiting).filter((r) => !src || (src === "boards" ? isBoard(r.j.source) : r.j.source === src))
+    .filter((r) => !text || `${r.j.title} ${r.j.company} ${r.j.location} ${r.j.description}`.toLowerCase().includes(text)).sort((a, b) => b.kw - a.kw);
+  const allRows = await rowsFor(s, regions);
+  const counts = { open: allRows.filter(passes).length, skipped: allRows.filter((r) => r.status === "skipped").length,
+    applied: allRows.filter((r) => ["queued", "applied"].includes(r.status)).length };
+  const rows = filterRows(allRows);
   const limit = Number(q.get("limit")) || 60;
   const shown = rows.slice(0, limit);
   const selId = q.get("job") || "";
   const selJob = selId ? findJob(selId) : shown[0]?.j;
   const qs = (patch) => "#/discover?" + new URLSearchParams(Object.entries({ ...Object.fromEntries(q), ...patch }).filter(([, v]) => v !== "")).toString();
-  const unscored = shown.filter((r) => r.ai === null && open(r)).slice(0, 10);
-  const st = aiStatus(s);
-
+  const BATCH = 15;
+  const pending = show === "open" ? pendingOf(allRows) : [];
+  const unscored = pending.slice(0, BATCH);
   return { html: html`
     <div class="row spread"><div><h1>Discover jobs</h1>
       <p class="sub">${rows.length} matching jobs in ${region ? meta.regions?.[region]?.name : s.regions.map((r) => meta.regions?.[r]?.name?.split(" (")[0] || r).join(", ")}
         · updated ${ago(meta.updated_at)} · <a href="#/help">where jobs come from</a></p></div>
       <div class="row"><a class="btn" href="#/add">+ Add a job</a>
-        ${st.on && unscored.length ? html`<button id="scoreall" class="primary">✨ Score top ${unscored.length} with AI</button>` : ""}</div></div>
+        ${st.on && unscored.length ? html`<button id="scoreall" class="primary">✨ Check ${unscored.length} more with AI</button>` : ""}</div></div>
+    ${gate && show === "open" ? html`<p class="small muted" id="gatebar">${gateText(pending.length, min)}</p>` : ""}
     ${s.rapidapiKey ? html`<form id="live" class="card flat row"><b>🔴 Live search</b><span class="small muted">LinkedIn, Naukri, Indeed… right now</span>
       <input type="text" name="query" value="${(s.targetRoles[0] || "jobs")} jobs in ${meta.regions?.[s.regions[0]]?.name?.split(" (")[0] || "Delhi NCR"}" class="grow"><button class="primary">Search</button></form>` : ""}
     <form id="filter" class="filters">
@@ -250,12 +265,13 @@ export async function discover(q) {
     </form>
     <div class="tabs small">${[["open", `For you (${counts.open})`], ["applied", `In progress (${counts.applied})`], ["skipped", `Hidden (${counts.skipped})`], ["all", "All"]]
       .map(([v, t]) => html`<a href="${qs({ show: v, job: "", limit: "" })}" class="${show === v ? "on" : ""}">${t}</a>`)}
-      <span class="grow"></span><label class="inline small" title="Hide jobs with a lower keyword match">Min match <input type="range" id="min" min="0" max="80" step="5" value="${min}"> <b id="minv">${min}</b></label></div>
+      <span class="grow"></span><label class="inline small" title="${gate ? "Only show jobs the AI rated at least this high" : "Hide jobs with a lower keyword match"}">Min ${gate ? "AI" : "keyword"} match <input type="range" id="min" min="0" max="80" step="5" value="${min}"> <b id="minv">${min}</b></label></div>
     <div class="split">
       <div class="listpane">
         <div class="bulk" id="bulk" hidden><b id="nsel">0</b> selected <button class="primary small" id="bulk-tailor">✨ Tailor all</button><button class="small" id="bulk-skip">Hide</button></div>
         <ul class="jlist" id="jlist">${shown.map((r) => jobCard(r, selJob && r.j.id === selJob.id))}</ul>
-        ${shown.length ? "" : empty("🔍", "No jobs match", "Try another city, lower the minimum match, or add more skills to your resume.", html`<a class="btn" href="${qs({ min: 0, q: "", src: "" })}">Clear filters</a>`)}
+        ${gate && show === "open" && !shown.length && pending.length ? html`<div class="card flat"><span class="spinner"></span> The AI is checking ${pending.length} jobs against your resume. Jobs it rates ${min}+ will appear here.</div>` : ""}
+        ${shown.length || (gate && show === "open" && pending.length) ? "" : empty("🔍", "No jobs match", "Try another city, lower the minimum match, or add more skills to your resume.", html`<a class="btn" href="${qs({ min: 0, q: "", src: "" })}">Clear filters</a>`)}
         ${rows.length > limit ? html`<a class="btn wide" href="${qs({ limit: limit + 60 })}">Show more (${rows.length - limit})</a>` : ""}
       </div>
       <div class="detailpane ${selId ? "has" : ""}" id="detail">${store.profile ? detailHtml(selJob) : html`<div class="card">${empty("📄", "Create your resume first", "JobPilot matches and tailors jobs using your master resume.", html`<a class="btn primary" href="#/resume">Create my resume</a>`)}</div>`}</div>
@@ -266,7 +282,11 @@ export async function discover(q) {
     const rerenderCard = async (id) => {
       const fresh = (await rowsFor(store.settings, regions)).find((r) => r.j.id === id);
       const li = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
-      if (fresh && li) { const sel = li.classList.contains("on"); li.outerHTML = jobCard(fresh, sel).s; }
+      if (!fresh || !li) return;
+      const sel = li.classList.contains("on");
+      // An AI score below the minimum removes the job from "For you" (the open job stays until you pick another).
+      if (show === "open" && !sel && !passes(fresh)) li.remove();
+      else li.outerHTML = jobCard(fresh, sel).s;
     };
     if (store.profile && selJob) mountDetail(pane, selJob, rerenderCard);
 
@@ -318,7 +338,24 @@ export async function discover(q) {
         location.hash = "#/discover?src=jsearch&sort=newest&min=0&t=" + Date.now();
       } catch (e) { toast(e.message, "err"); } finally { btn.disabled = false; btn.textContent = "Search"; }
     });
-    return onChange((w) => { if (w.job) rerenderCard(w.job); });
+    // Score the best unscored jobs with the AI in the background; low scorers drop out of the list as results arrive.
+    let timer = 0;
+    const refresh = async () => {
+      const all = await rowsFor(store.settings, regions), now = filterRows(all).slice(0, limit);
+      if (selected().length) return;  // do not reshuffle while you are selecting jobs
+      const cur = list.querySelector("li.on")?.dataset.id || selJob?.id;
+      list.innerHTML = now.map((r) => jobCard(r, r.j.id === cur)).map((x) => x.s).join("");
+      const left = pendingOf(all).length, bar = el.querySelector("#gatebar");
+      if (bar) bar.textContent = gateText(left, min);
+      if (!now.length && !left) list.innerHTML = `<li class="card flat">No job reached an AI rating of ${min}+ yet. Lower "Min AI match", pick more cities, or use "Check more with AI".</li>`;
+    };
+    if (gate && show === "open" && unscored.length) {
+      scoreJobs(unscored.map((r) => r.j), { quiet: true }).finally(refresh);
+    }
+    return onChange((w) => {
+      if (!w.job) return;
+      if (gate && show === "open") { clearTimeout(timer); timer = setTimeout(refresh, 350); } else rerenderCard(w.job);
+    });
   } };
 }
 

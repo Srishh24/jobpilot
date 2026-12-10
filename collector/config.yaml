@@ -30,6 +30,7 @@ jsearch:
     - data engineer jobs in Gurugram
     - software engineer jobs in Delhi NCR
     - data analyst jobs in Delhi NCR
+    - ai ml engineer jobs in Delhi NCR
 
 adzuna:      # free key at developer.adzuna.com
   queries:
@@ -38,6 +39,9 @@ adzuna:      # free key at developer.adzuna.com
     - {what: aws, where: Gurgaon}
     - {what: data engineer, where: Delhi}
     - {what: software engineer, where: Noida}
+    - {what: ai engineer, where: Delhi}
+    - {what: machine learning, where: Noida}
+    - {what: python developer, where: Gurgaon}
 
 jooble:      # free key at jooble.org/api/about
   queries:
@@ -45,6 +49,8 @@ jooble:      # free key at jooble.org/api/about
     - {keywords: devops engineer, location: Noida}
     - {keywords: aws, location: Gurgaon}
     - {keywords: data engineer, location: Delhi}
+    - {keywords: ai engineer, location: Delhi}
+    - {keywords: python developer, location: Noida}
 
 # Keep jobs from aggregators this many days after they were last seen.
 keep_days: 21

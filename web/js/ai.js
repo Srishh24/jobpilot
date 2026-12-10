@@ -2,7 +2,7 @@
 // They run on whichever provider is connected (see llm.js); without one, keyword fallbacks keep the app usable.
 
 import { JOB_ANALYSIS, RESUME, TAILOR_RESULT } from "./schemas.js";
-import { ALIASES, allSkills, keywordMatch, missingSkills, pattern } from "./match.js";
+import { ALIASES, allSkills, candidateYears, keywordMatch, missingSkills, pattern, requiredYears } from "./match.js";
 import { aiStatus, generate } from "./llm.js";
 
 export const aiEnabled = (settings) => aiStatus(settings).on;
@@ -17,7 +17,10 @@ const ANALYZE_SYSTEM = `You screen job descriptions for one candidate whose mast
 Extract the job's requirements and score the fit from 0 to 100.
 Scoring guide: 80+ strong fit; 55-79 good fit with some gaps; 30-54 partial fit (some skills overlap);
 below 30 poor fit. Be generous with partial overlap: the candidate wants to apply even to jobs that
-only partly match, but score senior roles that ask for far more experience than the candidate has lower.
+only partly match. Experience counts: the candidate's years of experience are given in <candidate_experience>.
+If the job asks for more years than the candidate has, lower the score: about 10 points per missing year
+beyond the first, and keep it below 45 when the gap is 3 years or more. A senior or lead title with no
+stated years also lowers the score for a candidate with under 4 years.
 For apply_email, copy an address only if the JD text itself asks for resumes or applications to be
 sent there; otherwise return an empty string.`;
 
@@ -29,9 +32,12 @@ export async function analyze(resume, job, settings, cb = {}) {
       seniority: "unknown", salary: "", apply_email: "", match_score: score, match_reasons: `${matched.length} of your skills appear in the JD.`,
       missing_skills: missing, keyword_only: true };
   }
-  const a = await generate(settings, { tier: "fast", system: ANALYZE_SYSTEM, input: `${resumeBlock(resume)}\n\n${jobBlock(job)}`,
+  const a = await generate(settings, { tier: "fast", system: ANALYZE_SYSTEM, input: `${resumeBlock(resume)}\n<candidate_experience>About ${candidateYears(resume, settings) ?? "an unknown number of"} years of professional experience</candidate_experience>\n\n${jobBlock(job)}`,
     schema: JOB_ANALYSIS, maxTokens: 4000, ...cb });
   a.match_score = Math.max(0, Math.min(100, Math.round(Number(a.match_score) || 0)));
+  // Guard: a job asking 3+ more years than the candidate has never scores above 45, whatever the model said.
+  const have = candidateYears(resume, settings), need = requiredYears(job.description);
+  if (have !== null && need !== null && need - have >= 3) a.match_score = Math.min(a.match_score, 45);
   for (const k of ["required_skills", "nice_to_have", "missing_skills"]) a[k] = Array.isArray(a[k]) ? a[k] : [];
   if (a.apply_email && !(job.description || "").toLowerCase().includes(String(a.apply_email).toLowerCase())) a.apply_email = "";
   a.model = aiLabel(settings, "fast");
