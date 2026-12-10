@@ -80,7 +80,9 @@ export function geminiSchema(schema) {
     const out = {};
     for (const [k, v] of Object.entries(n)) {
       if (["$defs", "title", "additionalProperties", "default"].includes(k)) continue;
-      out[k] = walk(v);
+      // Inside "properties" the keys are field names (e.g. a field called "title"), so keep them all.
+      out[k] = k === "properties" && v && typeof v === "object" && !Array.isArray(v)
+        ? Object.fromEntries(Object.entries(v).map(([name, sub]) => [name, walk(sub)])) : walk(v);
     }
     return out;
   };
