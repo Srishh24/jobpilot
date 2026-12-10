@@ -13,23 +13,26 @@ const bullets = (items) => (items || []).filter((b) => (b || "").trim()).length
   ? [{ ul: items.filter((b) => (b || "").trim()), style: "body", margin: [4, 1, 0, 3] }] : [];
 
 const row = (left, right) => ({ columns: [{ text: left, style: "role", width: "*" }, { text: right || "", style: "date", width: "auto" }], margin: [0, 3, 0, 0] });
+const rule = (margin) => ({ canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 0.8, lineColor: ACCENT }], margin });
 
 export function docDefinition(r) {
   const c = r.contact || {};
   const content = [{ text: r.name || "", style: "name" }];
   if (r.headline) content.push({ text: r.headline, style: "headline" });
-  content.push({ text: [c.phone, c.email, c.location, c.linkedin, c.github].filter(Boolean).join("  |  "), style: "contact", margin: [0, 2, 0, 4] });
+  content.push({ text: [c.email, c.phone, c.location, c.linkedin, c.github].filter(Boolean).join("  |  "), style: "contact", margin: [0, 2, 0, 3] });
+  content.push(rule([0, 0, 0, 2]));
 
   if (r.summary) content.push(...section("Professional Summary"), { text: r.summary, style: "body" });
   if (r.skills?.length) {
     content.push(...section("Technical Skills"));
-    for (const g of r.skills) content.push({ text: [{ text: `${g.category}: `, bold: true }, (g.items || []).join(", ")], style: "body", margin: [0, 0, 0, 1] });
+    content.push({ ul: r.skills.map((g) => ({ text: [{ text: `${g.category}: `, bold: true }, (g.items || []).join(", ")] })), style: "body", margin: [4, 0, 0, 2] });
   }
   if (r.experience?.length) {
     content.push(...section("Professional Experience"));
     for (const x of r.experience) {
-      content.push({ stack: [row(`${x.title}${x.company ? ", " + x.company : ""}`, [x.start, x.end].filter(Boolean).join(" - ")),
-        ...(x.location ? [{ text: x.location, style: "sub" }] : []), ...bullets(x.bullets)], unbreakable: (x.bullets || []).length <= 3 });
+      content.push({ stack: [row(x.title, [x.start, x.end].filter(Boolean).join(" \u2013 ")),
+        ...(x.company || x.location ? [{ text: [x.company, x.location].filter(Boolean).join(" \u2014 "), style: "sub", italics: true }] : []),
+        ...bullets(x.bullets)], unbreakable: (x.bullets || []).length <= 3 });
     }
   }
   if (r.projects?.length) {
@@ -40,12 +43,13 @@ export function docDefinition(r) {
     }
   }
   if (r.certifications?.length) {
-    content.push(...section("Certifications"), ...bullets(r.certifications.map((x) => [x.name, x.issuer, x.year].filter(Boolean).join(" - "))));
+    content.push(...section("Certifications"), ...bullets(r.certifications.map((x) => [x.name, x.issuer, x.year].filter(Boolean).join(" \u2013 "))));
   }
   if (r.education?.length) {
     content.push(...section("Education"));
     for (const e of r.education) {
-      content.push(row(e.institution ? `${e.degree}, ${e.institution}` : e.degree, e.year));
+      content.push(row(e.degree, e.year));
+      if (e.institution) content.push({ text: e.institution, style: "sub" });
       if (e.details) content.push({ text: e.details, style: "sub" });
     }
   }
@@ -54,9 +58,9 @@ export function docDefinition(r) {
     info: { title: `${r.name} - Resume`, author: r.name },
     defaultStyle: { font: "Roboto", fontSize: 9.5, lineHeight: 1.18 },
     styles: {
-      name: { fontSize: 19, bold: true, color: ACCENT },
-      headline: { fontSize: 10.5 },
-      contact: { fontSize: 8.8, color: "#444444" },
+      name: { fontSize: 20, bold: true, color: ACCENT, alignment: "center" },
+      headline: { fontSize: 10.5, color: "#555555", alignment: "center" },
+      contact: { fontSize: 8.8, color: "#555555", alignment: "center" },
       h: { fontSize: 10.5, bold: true, color: ACCENT, margin: [0, 8, 0, 0] },
       body: { fontSize: 9.5 },
       role: { fontSize: 10, bold: true },

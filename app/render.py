@@ -6,7 +6,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_RIGHT
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -20,31 +20,34 @@ from .schemas import Resume
 ACCENT = colors.HexColor("#1f3a5f")
 
 
-def _fonts() -> tuple[str, str]:
-    """Use Arial from macOS when present (covers the rupee sign); fall back to Helvetica."""
+def _fonts() -> tuple[str, str, str]:
+    """Times New Roman from macOS when present (covers the rupee sign); fall back to built-in Times."""
     base = Path("/System/Library/Fonts/Supplemental")
-    reg, bold = base / "Arial.ttf", base / "Arial Bold.ttf"
-    if reg.exists() and bold.exists():
+    files = {"ResumeSerif": "Times New Roman.ttf", "ResumeSerif-Bold": "Times New Roman Bold.ttf",
+             "ResumeSerif-Italic": "Times New Roman Italic.ttf"}
+    if all((base / f).exists() for f in files.values()):
         try:
-            pdfmetrics.registerFont(TTFont("ResumeSans", str(reg)))
-            pdfmetrics.registerFont(TTFont("ResumeSans-Bold", str(bold)))
-            return "ResumeSans", "ResumeSans-Bold"
+            for name, f in files.items():
+                pdfmetrics.registerFont(TTFont(name, str(base / f)))
+            return "ResumeSerif", "ResumeSerif-Bold", "ResumeSerif-Italic"
         except Exception:  # pragma: no cover - font file unreadable
             pass
-    return "Helvetica", "Helvetica-Bold"
+    return "Times-Roman", "Times-Bold", "Times-Italic"
 
 
-FONT, BOLD = _fonts()
+FONT, BOLD, ITALIC = _fonts()
+GREY = colors.HexColor("#555555")
 S = {
-    "name": ParagraphStyle("name", fontName=BOLD, fontSize=19, leading=23, textColor=ACCENT),
-    "headline": ParagraphStyle("headline", fontName=FONT, fontSize=10.5, leading=14),
-    "contact": ParagraphStyle("contact", fontName=FONT, fontSize=9, leading=12, textColor=colors.HexColor("#444444")),
-    "h": ParagraphStyle("h", fontName=BOLD, fontSize=10.5, leading=13, textColor=ACCENT, spaceBefore=7),
-    "body": ParagraphStyle("body", fontName=FONT, fontSize=9.5, leading=12.5),
-    "role": ParagraphStyle("role", fontName=BOLD, fontSize=10, leading=13),
-    "date": ParagraphStyle("date", fontName=FONT, fontSize=9.5, leading=13, alignment=TA_RIGHT),
-    "sub": ParagraphStyle("sub", fontName=FONT, fontSize=9, leading=12, textColor=colors.HexColor("#555555")),
-    "bullet": ParagraphStyle("bullet", fontName=FONT, fontSize=9.5, leading=12.5, leftIndent=11, bulletIndent=2),
+    "name": ParagraphStyle("name", fontName=BOLD, fontSize=21, leading=25, textColor=ACCENT, alignment=TA_CENTER),
+    "headline": ParagraphStyle("headline", fontName=FONT, fontSize=10.5, leading=14, textColor=GREY, alignment=TA_CENTER),
+    "contact": ParagraphStyle("contact", fontName=FONT, fontSize=9.5, leading=12, textColor=GREY, alignment=TA_CENTER),
+    "h": ParagraphStyle("h", fontName=BOLD, fontSize=11.5, leading=14, textColor=ACCENT, spaceBefore=8),
+    "body": ParagraphStyle("body", fontName=FONT, fontSize=10, leading=12.5),
+    "role": ParagraphStyle("role", fontName=BOLD, fontSize=10.5, leading=13),
+    "date": ParagraphStyle("date", fontName=BOLD, fontSize=10, leading=13, alignment=TA_RIGHT),
+    "sub": ParagraphStyle("sub", fontName=FONT, fontSize=9.5, leading=12, textColor=GREY),
+    "company": ParagraphStyle("company", fontName=ITALIC, fontSize=9.5, leading=12, textColor=GREY),
+    "bullet": ParagraphStyle("bullet", fontName=FONT, fontSize=10, leading=12.5, leftIndent=14, bulletIndent=3),
 }
 
 
@@ -54,7 +57,7 @@ def e(text: str) -> str:
 
 def _section(title: str) -> list:
     return [Paragraph(title.upper(), S["h"]),
-            HRFlowable(width="100%", thickness=0.6, color=ACCENT, spaceBefore=1, spaceAfter=4)]
+            HRFlowable(width="100%", thickness=0.8, color=ACCENT, spaceBefore=1, spaceAfter=4)]
 
 
 def _bullets(items: list[str]) -> list:
@@ -74,8 +77,9 @@ def build_story(r: Resume) -> list:
     if r.headline:
         story.append(Paragraph(e(r.headline), S["headline"]))
     c = r.contact
-    contact = " | ".join(x for x in (c.phone, c.email, c.location, c.linkedin, c.github) if x)
-    story += [Paragraph(e(contact), S["contact"]), Spacer(1, 3)]
+    contact = " | ".join(x for x in (c.email, c.phone, c.location, c.linkedin, c.github) if x)
+    story += [Paragraph(e(contact), S["contact"]), Spacer(1, 3),
+              HRFlowable(width="100%", thickness=0.8, color=ACCENT, spaceBefore=0, spaceAfter=0)]
 
     if r.summary:
         story += _section("Professional Summary") + [Paragraph(e(r.summary), S["body"])]
@@ -83,15 +87,17 @@ def build_story(r: Resume) -> list:
     if r.skills:
         story += _section("Technical Skills")
         for g in r.skills:
-            story.append(Paragraph(f"<font name='{BOLD}'>{e(g.category)}:</font> {e(', '.join(g.items))}", S["body"]))
+            story.append(Paragraph(f"<font name='{BOLD}'>{e(g.category)}:</font> {e(', '.join(g.items))}",
+                                   S["bullet"], bulletText="•"))
 
     if r.experience:
         story += _section("Professional Experience")
         for x in r.experience:
-            dates = " - ".join(p for p in (x.start, x.end) if p)
-            head = [_row(f"{e(x.title)}, {e(x.company)}", dates)]
-            if x.location:
-                head.append(Paragraph(e(x.location), S["sub"]))
+            dates = " \u2013 ".join(p for p in (x.start, x.end) if p)
+            head = [_row(e(x.title), dates)]
+            where = " \u2014 ".join(p for p in (x.company, x.location) if p)
+            if where:
+                head.append(Paragraph(e(where), S["company"]))
             bullets = _bullets(x.bullets)
             story.append(KeepTogether(head + bullets[:2]))
             story += bullets[2:] + [Spacer(1, 3)]
@@ -104,12 +110,14 @@ def build_story(r: Resume) -> list:
 
     if r.certifications:
         story += _section("Certifications")
-        story += _bullets([" - ".join(x for x in (c.name, c.issuer, c.year) if x) for c in r.certifications])
+        story += _bullets([" \u2013 ".join(x for x in (c.name, c.issuer, c.year) if x) for c in r.certifications])
 
     if r.education:
         story += _section("Education")
         for ed in r.education:
-            story.append(_row(f"{e(ed.degree)}, {e(ed.institution)}" if ed.institution else e(ed.degree), ed.year))
+            story.append(_row(e(ed.degree), ed.year))
+            if ed.institution:
+                story.append(Paragraph(e(ed.institution), S["sub"]))
             if ed.details:
                 story.append(Paragraph(e(ed.details), S["sub"]))
     return story
