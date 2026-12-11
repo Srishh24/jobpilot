@@ -45,6 +45,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ext" && cp -r extension "$RUNNER_TEMP/ext/jobpilot-extension"
           (cd "$RUNNER_TEMP/ext" && zip -qr "$GITHUB_WORKSPACE/web/jobpilot-extension.zip" jobpilot-extension -x '*.DS_Store')
 
+      - name: Cache-bust scripts so browsers load the new code after each deploy
+        run: |
+          v="${GITHUB_SHA::8}"
+          sed -i -E "s#(from \"\./[A-Za-z0-9_-]+\.js)\"#\1?v=$v\"#g; s#(import \"\./[A-Za-z0-9_-]+\.js)\"#\1?v=$v\"#g" web/js/*.js
+          sed -i -E "s#src=\"js/app\.js\"#src=\"js/app.js?v=$v\"#; s#href=\"style\.css\"#href=\"style.css?v=$v\"#" web/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web
