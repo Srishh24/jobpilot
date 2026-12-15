@@ -4,7 +4,7 @@ const ACCENT = "#1f3a5f";
 
 function section(title) {
   return [
-    { text: title.toUpperCase(), style: "h" },
+    { text: title.toUpperCase(), style: "h", headlineLevel: 1 },
     { canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 0.6, lineColor: ACCENT }], margin: [0, 1, 0, 4] },
   ];
 }
@@ -55,6 +55,8 @@ export function docDefinition(r) {
   }
   return {
     pageSize: "A4", pageMargins: [40, 34, 40, 34], content,
+    // A section heading in the bottom ~12% of a page moves to the next page, so it stays with its first entry.
+    pageBreakBefore: (node) => node.headlineLevel === 1 && node.startPosition?.verticalRatio > 0.88,
     info: { title: `${r.name} - Resume`, author: r.name },
     defaultStyle: { font: "Roboto", fontSize: 9.5, lineHeight: 1.18 },
     styles: {

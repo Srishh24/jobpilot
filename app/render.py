@@ -60,6 +60,12 @@ def _section(title: str) -> list:
             HRFlowable(width="100%", thickness=0.8, color=ACCENT, spaceBefore=1, spaceAfter=4)]
 
 
+def _add(story: list, title: str, first: list, rest: list) -> None:
+    """Add a section, keeping its heading on the same page as its first entry."""
+    story.append(KeepTogether(_section(title) + first))
+    story += rest
+
+
 def _bullets(items: list[str]) -> list:
     return [Paragraph(e(b), S["bullet"], bulletText="•") for b in items if b.strip()]
 
@@ -82,44 +88,51 @@ def build_story(r: Resume) -> list:
               HRFlowable(width="100%", thickness=0.8, color=ACCENT, spaceBefore=0, spaceAfter=0)]
 
     if r.summary:
-        story += _section("Professional Summary") + [Paragraph(e(r.summary), S["body"])]
+        _add(story, "Professional Summary", [Paragraph(e(r.summary), S["body"])], [])
 
     if r.skills:
-        story += _section("Technical Skills")
-        for g in r.skills:
-            story.append(Paragraph(f"<font name='{BOLD}'>{e(g.category)}:</font> {e(', '.join(g.items))}",
-                                   S["bullet"], bulletText="•"))
+        lines = [Paragraph(f"<font name='{BOLD}'>{e(g.category)}:</font> {e(', '.join(g.items))}",
+                           S["bullet"], bulletText="•") for g in r.skills]
+        _add(story, "Technical Skills", lines[:2], lines[2:])
 
     if r.experience:
-        story += _section("Professional Experience")
-        for x in r.experience:
+        rest: list = []
+        first: list = []
+        for i, x in enumerate(r.experience):
             dates = " \u2013 ".join(p for p in (x.start, x.end) if p)
             head = [_row(e(x.title), dates)]
             where = " \u2014 ".join(p for p in (x.company, x.location) if p)
             if where:
                 head.append(Paragraph(e(where), S["company"]))
             bullets = _bullets(x.bullets)
-            story.append(KeepTogether(head + bullets[:2]))
-            story += bullets[2:] + [Spacer(1, 3)]
+            if i == 0:
+                first = head + bullets[:2]
+            else:
+                rest.append(KeepTogether(head + bullets[:2]))
+            rest += bullets[2:] + [Spacer(1, 3)]
+        _add(story, "Professional Experience", first, rest)
 
     if r.projects:
-        story += _section("Projects")
+        blocks = []
         for p in r.projects:
             head = f"{e(p.name)}" + (f"<font name='{FONT}' color='#555555'> | {e(p.tech)}</font>" if p.tech else "")
-            story.append(KeepTogether([Paragraph(head, S["role"]), *_bullets(p.bullets)]))
+            blocks.append([Paragraph(head, S["role"]), *_bullets(p.bullets)])
+        _add(story, "Projects", blocks[0], [KeepTogether(b) for b in blocks[1:]])
 
     if r.certifications:
-        story += _section("Certifications")
-        story += _bullets([" \u2013 ".join(x for x in (c.name, c.issuer, c.year) if x) for c in r.certifications])
+        lines = _bullets([" \u2013 ".join(x for x in (c.name, c.issuer, c.year) if x) for c in r.certifications])
+        _add(story, "Certifications", lines[:1], lines[1:])
 
     if r.education:
-        story += _section("Education")
+        blocks = []
         for ed in r.education:
-            story.append(_row(e(ed.degree), ed.year))
+            b = [_row(e(ed.degree), ed.year)]
             if ed.institution:
-                story.append(Paragraph(e(ed.institution), S["sub"]))
+                b.append(Paragraph(e(ed.institution), S["sub"]))
             if ed.details:
-                story.append(Paragraph(e(ed.details), S["sub"]))
+                b.append(Paragraph(e(ed.details), S["sub"]))
+            blocks.append(b)
+        _add(story, "Education", blocks[0], [KeepTogether(b) for b in blocks[1:]])
     return story
 
 
