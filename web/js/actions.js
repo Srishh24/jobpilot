@@ -45,7 +45,8 @@ export async function scoreJobs(jobs, { quiet = false } = {}) {
         store.setJobState(j.id, { analysis: a, ai_score: a.match_score, error: "", ...(store.jobState[j.id]?.status === "skipped" ? {} : { status: "analyzed" }) });
         changed({ job: j.id });
       } catch (e) {
-        if (e.kind === "quota" || e.kind === "key") { act?.fail(e.message); if (quiet) toast(e.message, "warn", 8000); return; }
+        // Stop the batch on account-wide problems; unscored jobs are tried again on your next visit.
+        if (["quota", "key", "busy", "rate"].includes(e.kind)) { act?.fail(e.message); if (quiet) toast(e.message, "warn", 8000); return; }
         store.setJobState(j.id, { error: e.message });
       }
       act?.progress(++done / todo.length);
@@ -54,6 +55,40 @@ export async function scoreJobs(jobs, { quiet = false } = {}) {
   } finally { todo.forEach((j) => scoring.delete(j.id)); }
 }
 
+function saveDraft(job, existing, analysis, res, aiScore) {
+  const { channel, target } = applyTarget(job, analysis);
+  const now = new Date().toISOString();
+  const app = { id: existing?.id || uid(), job_id: job.id, job: { ...job }, analysis, ai_score: aiScore,
+    resume: res.resume, added_skills: res.added, cover_letter: res.cover_letter, email_subject: res.email_subject, model: res.model,
+    channel, apply_target: target, status: "draft", notes: existing?.notes || "", history: existing?.history || [],
+    chat: existing?.chat || [], created_at: existing?.created_at || now, updated_at: now, applied_at: null };
+  store.saveApp(app);
+  store.setJobState(job.id, { status: "queued", error: "" });
+  changed({ app: app.id });
+  return app;
+}
+
+/** A keyword-mode draft (no AI call), to be finished in ChatGPT / Gemini / Claude.ai on the application page. */
+async function keywordDraft(job, existing, analysis) {
+  const kw = { ...store.settings, provider: "none" }, resume = store.profile;
+  const an = analysis || await analyze(resume, job, kw);
+  const res = await tailor(resume, job, an, kw);
+  return saveDraft(job, existing, an, { ...res, model: "keyword mode" }, an.keyword_only ? null : an.match_score);
+}
+
+/** Skip the built-in AI: make a draft and open it with the copy-paste ChatGPT box. */
+export async function tailorWithChat(job) {
+  if (needResume()) return null;
+  const existing = appFor(job.id);
+  if (existing) { location.hash = `#/app/${existing.id}?chat=1`; return existing.id; }
+  const app = await keywordDraft(job, null, store.jobState[job.id]?.analysis);
+  location.hash = `#/app/${app.id}?chat=1`;
+  return app.id;
+}
+
+// Still looking at this job (it's in the URL, or it's the first job Discover opened by default)?
+const stillOnJob = (job) => location.hash.includes(job.id) || (location.hash.startsWith("#/discover") && !location.hash.includes("job="));
+
 /** Tailor one job: analyse (if needed), tailor, save as a draft application. Returns the app id. */
 export async function tailorJob(job, { open = true } = {}) {
   if (needResume()) return null;
@@ -61,9 +96,10 @@ export async function tailorJob(job, { open = true } = {}) {
   const existing = appFor(job.id);
   if (existing && existing.status !== "draft") { location.hash = `#/app/${existing.id}`; return existing.id; }
   const act = activity(`Tailoring for ${job.company || job.title}`, { cancellable: ai });
+  let analysis = null;
   try {
-    let st = store.jobState[job.id] || {};
-    let analysis = st.analysis;
+    const st = store.jobState[job.id] || {};
+    analysis = st.analysis;
     if (!analysis || (ai && analysis.keyword_only)) {
       act.step(ai ? "Reading the job description and comparing it with your resume…" : "Matching your skills to the job…");
       analysis = await analyze(resume, job, s, { onThought: (t) => act.thought(t), signal: act.signal });
@@ -75,25 +111,24 @@ export async function tailorJob(job, { open = true } = {}) {
       onThought: (t) => act.thought(t), onStatus: (m) => act.step(m), signal: act.signal,
       onText: (_d, all) => act.progress(Math.min(0.95, 0.35 + all.length / 9000)),
     });
-    const { channel, target } = applyTarget(job, analysis);
-    const now = new Date().toISOString();
-    const app = { id: existing?.id || uid(), job_id: job.id, job: { ...job }, analysis, ai_score: ai ? analysis.match_score : null,
-      resume: res.resume, added_skills: res.added, cover_letter: res.cover_letter, email_subject: res.email_subject, model: res.model,
-      channel, apply_target: target, status: "draft", notes: existing?.notes || "", history: existing?.history || [],
-      chat: existing?.chat || [], created_at: existing?.created_at || now, updated_at: now, applied_at: null };
-    store.saveApp(app);
-    store.setJobState(job.id, { status: "queued", error: "" });
-    changed({ app: app.id });
+    const app = saveDraft(job, existing, analysis, res, ai ? analysis.match_score : null);
     act.done(ai ? `Resume rewritten · ${res.added.length} skill${res.added.length === 1 ? "" : "s"} added to prepare` : "Resume ready (keyword mode)",
       `#/app/${app.id}`, "Open application");
-    if (open && location.hash.includes(job.id)) location.hash = `#/app/${app.id}`;
+    if (open && stillOnJob(job)) location.hash = `#/app/${app.id}`;
     return app.id;
   } catch (e) {
     if (e.name === "AbortError") { act.fail("Stopped."); return null; }
-    act.fail(e.message);
-    store.setJobState(job.id, { error: e.message });
-    changed({ job: job.id });
-    return null;
+    if (!ai) {
+      act.fail(e.message);
+      store.setJobState(job.id, { error: e.message });
+      changed({ job: job.id });
+      return null;
+    }
+    // The AI failed (busy, rate limit, quota…): keep a keyword-mode draft so you can finish it in ChatGPT.
+    const app = await keywordDraft(job, existing, analysis && !analysis.keyword_only ? analysis : null);
+    act.done(`${e.message} Saved a draft: paste the prompt into ChatGPT on the next page.`, `#/app/${app.id}?chat=1`, "Finish with ChatGPT");
+    if (open && stillOnJob(job)) location.hash = `#/app/${app.id}?chat=1`;
+    return app.id;
   }
 }
 

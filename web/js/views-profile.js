@@ -1,6 +1,6 @@
 // My resume (studio), Settings, Help.
 
-import { aiEnabled, buildResume, parseResume, reviewResume, starterResume } from "./ai.js";
+import { aiEnabled, buildResume, parseResume, parseResumeAnswer, resumeChatPrompt, reviewResume, starterResume } from "./ai.js";
 import { changed } from "./actions.js";
 import { clearScores, loadMeta } from "./jobs.js";
 import { aiStatus, generate, PROVIDERS } from "./llm.js";
@@ -58,7 +58,14 @@ export function resumeView(q) {
         <details id="textbox" ${profile ? "" : ""}><summary class="small">…or paste the text instead</summary>
           <textarea name="text" rows="14" class="prose" placeholder="Paste your resume text here"></textarea></details>
         <p class="row"><button class="primary big" id="importbtn">${ai ? "✨ Import my resume" : "Import my resume"}</button>
-          ${profile ? html`<span class="small danger">Replaces your current master resume.</span>` : ""}</p></form>`;
+          ${profile ? html`<span class="small danger">Replaces your current master resume.</span>` : ""}</p></form>
+      <details class="card" id="importchat"><summary><b>📋 Import with ChatGPT, Gemini or Claude.ai instead</b>
+          <span class="small muted">(free, no key · use it when the built-in AI is busy)</span></summary>
+        <ol class="steps"><li>Choose your file or paste your resume above, then <button type="button" id="copyimport" class="btn primary">📋 Copy the prompt</button></li>
+          <li>Paste it into ${ext("https://chatgpt.com/", "ChatGPT")}, ${ext("https://gemini.google.com/app", "Gemini")} or ${ext("https://claude.ai/new", "Claude.ai")} and send.</li>
+          <li>Paste the whole answer here:<textarea id="importanswer" rows="5" placeholder='{ "name": "…", … }'></textarea></li>
+          <li><button type="button" id="useimport" class="btn primary">Use this answer</button>
+            ${profile ? html`<span class="small danger">Replaces your current master resume.</span>` : ""}</li></ol></details>`;
   } else if (!profile) {
     body = html`<div class="card">${empty("📄", "No resume yet", "Build one from your skills, import your existing resume, or start from the sample.",
       html`<a class="btn primary" href="#/resume?tab=import">Upload my resume</a> <a class="btn" href="#/resume?tab=build">Build from my skills</a> <button id="sample" class="btn">Use the sample</button>`)}</div>`;
@@ -152,7 +159,23 @@ export function resumeView(q) {
         const r = await parseResume(f.text.value, store.settings, { onThought: (t) => act.thought(t), onStatus: (m) => act.step(m), signal: act.signal });
         act.done("Imported.");
         saved(r, "Imported. Check every section.");
-      } catch (e) { act.fail(e.message); } finally { busy(f, false); }
+      } catch (e) {
+        act.fail(e.name === "AbortError" ? "Stopped." : `${e.message} You can import with ChatGPT instead (below).`);
+        const box = el.querySelector("#importchat");
+        if (box && e.name !== "AbortError") { box.open = true; box.scrollIntoView({ behavior: "smooth", block: "center" }); }
+      } finally { busy(f, false); }
+    });
+    el.querySelector("#copyimport")?.addEventListener("click", async () => {
+      const text = importForm.text.value.trim();
+      if (text.length < 60) { toast("Choose your resume file, or paste its text above, first.", "warn"); return; }
+      const prompt = resumeChatPrompt(text);
+      try { await navigator.clipboard.writeText(prompt); toast("Prompt copied. Paste it into the chat.", "ok"); }
+      catch { el.querySelector("#importanswer").value = prompt; toast("Copy the prompt from the box, then replace it with the answer.", "warn", 8000); }
+    });
+    el.querySelector("#useimport")?.addEventListener("click", () => {
+      if (store.profile && !confirm("Replace your master resume with this one?")) return;
+      try { saved(parseResumeAnswer(el.querySelector("#importanswer").value), "Imported from the chat's answer. Check every section."); }
+      catch (e) { toast(e.message, "err", 9000); }
     });
     const ed = el.querySelector("#ed");
     if (!ed) return;

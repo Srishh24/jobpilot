@@ -132,15 +132,20 @@ function changesCard(a, master) {
   </div>`;
 }
 
-function refineCard(a) {
-  if (!aiEnabled(store.settings)) {
-    return html`<details class="card" id="chatbox" open><summary><b>Rewrite for free with ChatGPT, Gemini or Claude.ai</b> <span class="small muted">(no key needed)</span></summary>
-      <ol class="steps"><li><button type="button" id="copyprompt" class="btn primary">📋 Copy the prompt</button></li>
-        <li>Paste it into ${ext("https://chatgpt.com/", "ChatGPT")}, ${ext("https://gemini.google.com/app", "Gemini")} or ${ext("https://claude.ai/new", "Claude.ai")} and send.</li>
-        <li>Paste the whole answer here:<textarea id="chatanswer" rows="5" placeholder='{ "headline": "…", … }'></textarea></li>
-        <li><button type="button" id="applychat" class="btn primary">Use this answer</button></li></ol></details>`;
-  }
-  return html`<div class="card refine"><h3 class="m0">💬 Refine with AI</h3>
+function chatBox(open) {
+  return html`<details class="card" id="chatbox" ${open ? "open" : ""}><summary><b>📋 Rewrite with ChatGPT, Gemini or Claude.ai</b>
+      <span class="small muted">(free, no key · use it when the built-in AI is busy)</span></summary>
+    <ol class="steps"><li><button type="button" id="copyprompt" class="btn primary">📋 Copy the prompt</button>
+        <span class="small muted">It has your master resume, the job description and all the rules.</span></li>
+      <li>Paste it into ${ext("https://chatgpt.com/", "ChatGPT")}, ${ext("https://gemini.google.com/app", "Gemini")} or ${ext("https://claude.ai/new", "Claude.ai")} and send.</li>
+      <li>Paste the whole answer here:<textarea id="chatanswer" rows="5" placeholder='{ "headline": "…", … }'></textarea></li>
+      <li><button type="button" id="applychat" class="btn primary">Use this answer</button></li></ol></details>`;
+}
+
+function refineCard(a, q) {
+  const openChat = q.get("chat") === "1" || /keyword/.test(a.model || "");
+  if (!aiEnabled(store.settings)) return chatBox(true);
+  return html`${chatBox(openChat)}<div class="card refine"><h3 class="m0">💬 Refine with AI</h3>
     <p class="small muted">Tell the AI what to change. It revises this version and keeps your facts.</p>
     <div class="chip-row">${REFINE_CHIPS.map((c) => html`<button type="button" class="chip-btn" data-refine="${c}">${c}</button>`)}</div>
     <form id="refine" class="row"><input type="text" name="ins" class="grow" placeholder="e.g. “Mention my Bedrock chatbot project earlier”" autocomplete="off"><button class="primary">Apply</button></form>
@@ -158,7 +163,7 @@ export function workspace(appId, q) {
   let body;
   if (tab === "resume") {
     body = html`<div class="ws">
-      <div class="ws-left">${changesCard(a, master)}${refineCard(a)}
+      <div class="ws-left">${changesCard(a, master)}${refineCard(a, q)}
         <details class="card"><summary><b>✏️ Edit by hand</b></summary><form id="edit" novalidate><div data-editor id="ed">${editor.render(a.resume)}</div>
           <div class="row sticky"><button class="primary">Save changes</button></div></form></details></div>
       <div class="ws-right"><div class="row spread"><b>Preview</b><button class="btn primary" id="dl">⬇ Download PDF</button></div>
@@ -241,7 +246,8 @@ export function workspace(appId, q) {
         const res = parseChatAnswer(el.querySelector("#chatanswer").value, master);
         store.saveApp({ ...cur(), resume: res.resume, added_skills: res.added, cover_letter: res.cover_letter || cur().cover_letter,
           email_subject: res.email_subject || cur().email_subject, model: "AI chat (pasted)", updated_at: new Date().toISOString() });
-        toast("Tailored resume updated from the chat's answer.", "ok"); changed({ app: appId });
+        toast("Tailored resume updated from the chat's answer.", "ok");
+        if (location.hash.includes("chat=1")) location.hash = `#/app/${appId}`; else changed({ app: appId });
       } catch (e) { toast(e.message, "err", 9000); }
     });
     if (el.querySelector("#extapply")) {
@@ -272,7 +278,7 @@ export async function extensionView() {
   const page = isEdge ? "edge://extensions" : "chrome://extensions";
   return { html: html`<h1>⚡ JobPilot Apply extension</h1>
     <p class="sub">Fills job application forms for you: your details, the tailored resume, and AI-written answers. It submits automatically when there's
-      no captcha; otherwise you solve the captcha and click Submit. Works on Greenhouse, Lever and Ashby forms (about 80% of the jobs here).</p>
+      no captcha; otherwise you solve the captcha and click Submit. Works on Greenhouse, Lever and Ashby forms (about 40% of the jobs here). For other sites (LinkedIn, Workday, SmartRecruiters…) download your tailored resume and apply on the site yourself.</p>
     ${ok ? html`<div class="callout">✅ Installed and connected (version ${extInfo().version}). Go to <a href="#/apps">Applications</a> and press <b>⚡ Apply with extension</b>.</div>`
          : !isChromium ? html`<div class="callout warn">This extension works in <b>Google Chrome</b> or <b>Microsoft Edge</b> on a computer. Open JobPilot there to install it.</div>` : ""}
     <div class="card"><h2 class="m0">Install (about 2 minutes)</h2><ol class="steps">

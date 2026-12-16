@@ -31,6 +31,10 @@ export function aiStatus(s) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// "Model overloaded / high demand" errors: worth a few slow retries, then the user can switch to the ChatGPT option.
+const isBusy = (status, msg) => [500, 502, 503, 504, 529].includes(status) || /overload|unavailable|high demand|capacity|try again later/i.test(msg || "");
+const BUSY_MSG = (who) => `${who} is overloaded right now (high demand). Try again in a few minutes, or use the ChatGPT option.`;
+
 // ---- limit concurrent calls (the Gemini free tier allows only a few requests a minute) ----
 let active = 0;
 const waiting = [];
@@ -135,7 +139,15 @@ async function gemini(s, st, opt) {
         }
         throw new AIError("Gemini's free tier is rate-limited right now. Try again in a minute.", "rate");
       }
-      if (res.status >= 500 && attempt < 2) { await sleep(3000 * (attempt + 1)); continue; }
+      if (isBusy(res.status, msg)) {
+        if (attempt < 3) {
+          const wait = [5, 10, 20][attempt];
+          opt.onStatus?.(`Gemini is busy, retrying in ${wait} s…`);
+          await sleep(wait * 1000);
+          continue;
+        }
+        throw new AIError(BUSY_MSG("Gemini"), "busy");
+      }
       throw new AIError(`Gemini error ${res.status}: ${msg}`);
     }
     let text = "";
@@ -150,9 +162,11 @@ async function gemini(s, st, opt) {
           if (d.delta.type === "text") { text += d.delta.text || ""; opt.onText?.(d.delta.text || "", text); }
           else if (d.delta.type === "thought_summary") opt.onThought?.(d.delta.content?.text || "");
         } else if (t === "interaction.completed" && d.interaction?.status === "failed") {
-          throw new AIError(`Gemini couldn't finish: ${d.interaction?.error?.message || "unknown error"}`);
+          const m = d.interaction?.error?.message || "unknown error";
+          throw new AIError(isBusy(0, m) ? BUSY_MSG("Gemini") : `Gemini couldn't finish: ${m}`, isBusy(0, m) ? "busy" : "other");
         } else if (t === "error") {
-          throw new AIError(`Gemini error: ${d.error?.message || "unknown"}`);
+          const m = d.error?.message || "unknown";
+          throw new AIError(isBusy(0, m) ? BUSY_MSG("Gemini") : `Gemini error: ${m}`, isBusy(0, m) ? "busy" : "other");
         }
       });
     }
@@ -190,13 +204,17 @@ async function claude(s, st, opt) {
         await sleep(wait * 1000);
         continue;
       }
+      if (isBusy(res.status, msg)) throw new AIError(BUSY_MSG("Claude"), "busy");
       throw new AIError(`Claude error ${res.status}: ${msg}`);
     }
     let text = "";
     await readSSE(res, (ev, d) => {
       if (d.type === "content_block_delta" && d.delta?.type === "text_delta") { text += d.delta.text; opt.onText?.(d.delta.text, text); }
       else if (d.type === "content_block_delta" && d.delta?.type === "thinking_delta") opt.onThought?.(d.delta.thinking || "");
-      else if (d.type === "error") throw new AIError(`Claude error: ${d.error?.message || "unknown"}`);
+      else if (d.type === "error") {
+        const m = d.error?.message || "unknown";
+        throw new AIError(isBusy(0, m) ? BUSY_MSG("Claude") : `Claude error: ${m}`, isBusy(0, m) ? "busy" : "other");
+      }
     });
     return text;
   }
@@ -211,7 +229,15 @@ export async function generate(settings, opt) {
   if (!st.on) throw new AIError("No AI connected. Add a free Gemini key in Settings.", "key");
   const release = await slot(st.id === "gemini" ? 2 : 4);
   try {
-    const text = st.id === "gemini" ? await gemini(settings, st, opt) : await claude(settings, st, opt);
+    const call = (o) => (st.id === "gemini" ? gemini(settings, st, o) : claude(settings, st, o));
+    let text;
+    try { text = await call(opt); }
+    catch (e) {
+      // The bigger model is overloaded more often; the faster one usually still answers.
+      if (e.kind !== "busy" || opt.tier !== "smart" || st.fast === st.smart) throw e;
+      opt.onStatus?.(`${st.name}'s main model is busy, trying the faster model…`);
+      text = await call({ ...opt, tier: "fast" });
+    }
     if (!opt.schema) return text;
     const a = text.indexOf("{"), b = text.lastIndexOf("}");
     try { return JSON.parse(a >= 0 ? text.slice(a, b + 1) : text); }

@@ -1,7 +1,7 @@
 // Home (dashboard), Discover (job list + detail), Add a job.
 
 import { aiEnabled, analyze } from "./ai.js";
-import { appFor, changed, onChange, scoreJobs, tailorJob, tailorMany } from "./actions.js";
+import { appFor, changed, onChange, scoreJobs, tailorJob, tailorMany, tailorWithChat } from "./actions.js";
 import { coachHtml, mountCoach } from "./coach.js";
 import { findJob, liveSearch, loadJobs, loadMeta, makeJob, score, visible } from "./jobs.js";
 import { aiStatus } from "./llm.js";
@@ -175,7 +175,8 @@ function detailHtml(job) {
     <p class="sub">${job.company} · ${job.location}${job.salary ? ` · ${job.salary}` : ""}<br><span class="small">via ${via(job)} · posted ${day(job.posted_at) || "–"}</span></p>
     <div class="row actions">
       ${app ? html`<a class="btn primary" href="#/app/${app.id}">${app.status === "draft" ? "📝 Open your tailored application" : "📂 View application"}</a>`
-            : html`<button class="primary big" data-tailor>✨ Tailor my resume for this job</button>`}
+            : html`<button class="primary big" data-tailor>✨ Tailor my resume for this job</button>
+                   <button data-chat title="Copy everything into ChatGPT, Gemini or Claude.ai yourself and paste the answer back">📋 Use ChatGPT instead</button>`}
       ${app ? "" : html`<button data-skip>${st.status === "skipped" ? "↩ Restore" : "Not interested"}</button>`}
       ${job.url ? ext(job.url, "Open posting ↗", "btn") : ""}
     </div>
@@ -190,6 +191,7 @@ function mountDetail(pane, job, rerenderCard) {
   if (!job) return;
   mountCoach(pane, job);
   pane.querySelector("[data-tailor]")?.addEventListener("click", (ev) => { ev.target.disabled = true; ev.target.textContent = "✨ Tailoring… (see the panel)"; tailorJob(job); });
+  pane.querySelector("[data-chat]")?.addEventListener("click", (ev) => { ev.target.disabled = true; tailorWithChat(job); });
   pane.querySelector("[data-skip]")?.addEventListener("click", () => {
     const st = store.jobState[job.id] || {};
     store.setJobState(job.id, { status: st.status === "skipped" ? (st.analysis ? "analyzed" : "new") : "skipped" });

@@ -317,3 +317,48 @@ export function parseChatAnswer(text, master) {
   return { resume: tailored, added: addedSkills(master, tailored, clean.added_skills), cover_letter: clean.cover_letter.trim(),
     email_subject: clean.email_subject.trim() };
 }
+
+// ---- free "paste into an AI chat" resume import -----------------------------------
+
+const RESUME_FORMAT = `Reply with ONLY one JSON object (no explanation, no markdown) with exactly these keys:
+{
+  "name": "string",
+  "headline": "string",
+  "contact": {"email": "string", "phone": "string", "location": "string", "linkedin": "string", "github": "string"},
+  "summary": "string",
+  "skills": [{"category": "string", "items": ["string"]}],
+  "experience": [{"company": "string", "title": "string", "location": "string", "start": "string", "end": "string", "bullets": ["string"]}],
+  "projects": [{"name": "string", "tech": "string", "bullets": ["string"]}],
+  "certifications": [{"name": "string", "issuer": "string", "year": "string"}],
+  "education": [{"degree": "string", "institution": "string", "year": "string", "details": "string"}]
+}`;
+
+/** One self-contained prompt that turns resume text (or YAML) into JobPilot's resume JSON. */
+export function resumeChatPrompt(text) {
+  return `${PARSE_SYSTEM}\n\n${RESUME_FORMAT}\n\n<resume_text>\n${String(text || "").slice(0, 60000)}\n</resume_text>`;
+}
+
+/** Parse the chat's resume JSON (tolerates ```json fences and text around it). */
+export function parseResumeAnswer(text) {
+  const s = String(text || "");
+  const start = s.indexOf("{"), end = s.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("No JSON found. Copy the whole answer from the chat, starting at { and ending at }.");
+  let t;
+  try { t = JSON.parse(s.slice(start, end + 1)); } catch (e) { throw new Error(`The answer is not valid JSON (${e.message}). Ask the chat to "reply with only the JSON" and paste again.`); }
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const str = (v) => (v === null || v === undefined ? "" : String(v));
+  const c = t.contact || {};
+  const r = {
+    name: str(t.name), headline: str(t.headline), summary: str(t.summary),
+    contact: { email: str(c.email), phone: str(c.phone), location: str(c.location), linkedin: str(c.linkedin), github: str(c.github) },
+    skills: arr(t.skills).filter((g) => g && typeof g === "object").map((g) => ({ category: str(g.category) || "Skills", items: arr(g.items).map(str).filter(Boolean) }))
+      .filter((g) => g.items.length),
+    experience: arr(t.experience).map((e) => ({ company: str(e?.company), title: str(e?.title), location: str(e?.location), start: str(e?.start),
+      end: str(e?.end), bullets: arr(e?.bullets).map(str).filter(Boolean) })).filter((e) => e.company || e.title),
+    projects: arr(t.projects).map((p) => ({ name: str(p?.name), tech: str(p?.tech), bullets: arr(p?.bullets).map(str).filter(Boolean) })).filter((p) => p.name),
+    certifications: arr(t.certifications).map((x) => ({ name: str(x?.name), issuer: str(x?.issuer), year: str(x?.year) })).filter((x) => x.name),
+    education: arr(t.education).map((x) => ({ degree: str(x?.degree), institution: str(x?.institution), year: str(x?.year), details: str(x?.details) })).filter((x) => x.degree),
+  };
+  if (!r.name || (!r.skills.length && !r.experience.length)) throw new Error("The JSON is missing your name, skills or experience. Paste the chat's whole answer.");
+  return r;
+}
