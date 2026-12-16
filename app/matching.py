@@ -48,12 +48,20 @@ def _pattern(term: str) -> re.Pattern:
     return re.compile(r"(?<![a-z0-9])" + re.escape(term.lower()) + r"(?![a-z0-9])")
 
 
+def sub_terms(s: str) -> list[str]:
+    """Extra search terms from a skill's parts: "Digital Signal Processing (DSP)" -> ["digital signal processing", "dsp"]."""
+    m = re.match(r"^(.*?)\s*\((.*)\)\s*$", s)
+    parts = [m.group(1), *m.group(2).split(",")] if m else [s]
+    out = [x.strip() for p in parts for x in p.split(" / ")]
+    return [x for x in out if len(x) >= 2 and x != s]
+
+
 def keyword_match(resume: Resume, title: str, description: str, prefs: Preferences) -> tuple[int, list[str]]:
     """Score 0-100. Each matched skill is 8 points; a related title adds 20."""
     text = f"{title}\n{description}".lower()
     matched: list[str] = []
     for skill in resume.all_skills():
-        terms = [skill.lower(), *ALIASES.get(skill.lower(), [])]
+        terms = [skill.lower(), *ALIASES.get(skill.lower(), []), *sub_terms(skill.lower())]
         if any(_pattern(t).search(text) for t in terms):
             matched.append(skill)
     t = title.lower()

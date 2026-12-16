@@ -28,6 +28,14 @@ export function pattern(term) {
   return re;
 }
 
+/** Extra search terms from a skill's parts: "Digital Signal Processing (DSP)" -> ["digital signal processing", "dsp"],
+ *  "Mobile Communication (4G LTE, 5G)" -> [..., "4g lte", "5g"], "Bash / Shell Scripting" -> ["bash", "shell scripting"]. */
+export function subTerms(s) {
+  const m = s.match(/^(.*?)\s*\((.*)\)\s*$/);
+  const parts = m ? [m[1], ...m[2].split(",")] : [s];
+  return parts.flatMap((p) => p.split(" / ")).map((p) => p.trim()).filter((p) => p.length >= 2 && p !== s);
+}
+
 export function allSkills(resume) {
   return (resume?.skills || []).flatMap((g) => g.items || []).filter(Boolean);
 }
@@ -87,7 +95,7 @@ export function keywordMatch(resume, settings, title, description) {
   for (const skill of allSkills(resume)) {
     const s = skill.toLowerCase().trim();
     if (!s) continue;
-    const terms = [s, ...(ALIASES[s] || [])];
+    const terms = [s, ...(ALIASES[s] || []), ...subTerms(s)];
     if (terms.some((t) => pattern(t).test(text))) matched.push(skill);
   }
   const t = (title || "").toLowerCase();
