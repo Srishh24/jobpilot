@@ -158,7 +158,7 @@ export function resumeView(q) {
     if (!ed) return;
     let url = "";
     const preview = async (r) => {
-      try { const b = await resumeBlob(r); if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(b); el.querySelector("#pdf").src = url; } catch (e) { toast(e.message, "err"); }
+      try { const b = await resumeBlob(r, { onePage: false }); if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(b); el.querySelector("#pdf").src = url; } catch (e) { toast(e.message, "err"); }
     };
     preview(store.profile);
     editor.mount(ed, (r) => { ed.innerHTML = editor.render(r).s; });
@@ -168,7 +168,7 @@ export function resumeView(q) {
       if (!r.name) { toast("Add your name.", "warn"); return; }
       store.saveProfile(r); clearScores(); changed({ profile: true }); toast("Saved.", "ok"); preview(r);
     });
-    el.querySelector("#dl").addEventListener("click", async () => { const r = editor.read(ed); download(await resumeBlob(r), `${slug(r.name)}_Resume.pdf`); });
+    el.querySelector("#dl").addEventListener("click", async () => { const r = editor.read(ed); download(await resumeBlob(r, { onePage: false }), `${slug(r.name)}_Resume.pdf`); });
     el.querySelector("#review")?.addEventListener("click", async (ev) => {
       const out = el.querySelector("#reviewout");
       ev.target.disabled = true;

@@ -1,7 +1,9 @@
 """Render a Resume to an ATS-friendly, single-column PDF."""
 from __future__ import annotations
 
+import io
 import re
+import threading
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -37,18 +39,32 @@ def _fonts() -> tuple[str, str, str]:
 
 FONT, BOLD, ITALIC = _fonts()
 GREY = colors.HexColor("#555555")
-S = {
-    "name": ParagraphStyle("name", fontName=BOLD, fontSize=21, leading=25, textColor=ACCENT, alignment=TA_CENTER),
-    "headline": ParagraphStyle("headline", fontName=FONT, fontSize=10.5, leading=14, textColor=GREY, alignment=TA_CENTER),
-    "contact": ParagraphStyle("contact", fontName=FONT, fontSize=9.5, leading=12, textColor=GREY, alignment=TA_CENTER),
-    "h": ParagraphStyle("h", fontName=BOLD, fontSize=11.5, leading=14, textColor=ACCENT, spaceBefore=8),
-    "body": ParagraphStyle("body", fontName=FONT, fontSize=10, leading=12.5),
-    "role": ParagraphStyle("role", fontName=BOLD, fontSize=10.5, leading=13),
-    "date": ParagraphStyle("date", fontName=BOLD, fontSize=10, leading=13, alignment=TA_RIGHT),
-    "sub": ParagraphStyle("sub", fontName=FONT, fontSize=9.5, leading=12, textColor=GREY),
-    "company": ParagraphStyle("company", fontName=ITALIC, fontSize=9.5, leading=12, textColor=GREY),
-    "bullet": ParagraphStyle("bullet", fontName=FONT, fontSize=10, leading=12.5, leftIndent=14, bulletIndent=3),
+_BASE = {  # name: (font, size, leading, extra)
+    "name": (BOLD, 21, 25, dict(textColor=ACCENT, alignment=TA_CENTER)),
+    "headline": (FONT, 10.5, 14, dict(textColor=GREY, alignment=TA_CENTER)),
+    "contact": (FONT, 9.5, 12, dict(textColor=GREY, alignment=TA_CENTER)),
+    "h": (BOLD, 11.5, 14, dict(textColor=ACCENT, spaceBefore=8)),
+    "body": (FONT, 10, 12.5, {}),
+    "role": (BOLD, 10.5, 13, {}),
+    "date": (BOLD, 10, 13, dict(alignment=TA_RIGHT)),
+    "sub": (FONT, 9.5, 12, dict(textColor=GREY)),
+    "company": (ITALIC, 9.5, 12, dict(textColor=GREY)),
+    "bullet": (FONT, 10, 12.5, dict(leftIndent=14, bulletIndent=3)),
 }
+
+
+def _styles(k: float = 1.0) -> dict[str, ParagraphStyle]:
+    out = {}
+    for n, (font, size, leading, extra) in _BASE.items():
+        ex = dict(extra)
+        if "spaceBefore" in ex:
+            ex["spaceBefore"] *= k
+        out[n] = ParagraphStyle(n, fontName=font, fontSize=size * k, leading=leading * k, **ex)
+    return out
+
+
+S = _styles()
+_LOCK = threading.Lock()  # S is swapped while a scaled PDF is built
 
 
 def e(text: str) -> str:
@@ -140,11 +156,76 @@ def slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", text).strip("_")[:40] or "x"
 
 
-def render_pdf(r: Resume, job_id: int, company: str) -> Path:
+# ---- one-page fitting (same steps as web/js/pdf.js) ---------------------------------------------
+# Content is cut from the end of each list; tailoring puts the items most relevant to the job first.
+CONTENT_STEPS: list[dict] = [
+    {},
+    dict(bullets=(5, 3), projects=2, proj_bullets=2, skill_groups=8, skill_items=10, certs=3),
+    dict(bullets=(4, 3), projects=2, proj_bullets=2, skill_groups=7, skill_items=9, certs=2, sentences=3),
+    dict(bullets=(4, 2), projects=2, proj_bullets=2, skill_groups=6, skill_items=8, certs=2, sentences=3),
+    dict(bullets=(4, 2), projects=1, proj_bullets=2, skill_groups=6, skill_items=8, certs=1, sentences=3, edu_details=False),
+    dict(bullets=(3, 2), projects=1, proj_bullets=2, skill_groups=5, skill_items=7, certs=1, sentences=2, edu_details=False),
+    dict(bullets=(3, 1), projects=1, proj_bullets=1, skill_groups=4, skill_items=6, certs=1, sentences=2, edu_details=False),
+]
+SCALES = (1.0, 0.95, 0.9)
+
+
+def trim_resume(r: Resume, st: dict) -> Resume:
+    out = r.model_copy(deep=True)
+    cut = (lambda xs, n: list(xs) if n is None else list(xs)[:n])
+    if "bullets" in st:
+        for i, x in enumerate(out.experience):
+            x.bullets = cut(x.bullets, st["bullets"][0 if i == 0 else 1])
+    out.projects = cut(out.projects, st.get("projects"))
+    for p in out.projects:
+        p.bullets = cut(p.bullets, st.get("proj_bullets"))
+    out.skills = cut(out.skills, st.get("skill_groups"))
+    for g in out.skills:
+        g.items = cut(g.items, st.get("skill_items"))
+    out.certifications = cut(out.certifications, st.get("certs"))
+    if st.get("sentences") and out.summary:
+        out.summary = " ".join(re.split(r"(?<=\.)\s+", out.summary)[: st["sentences"]])
+    if st.get("edu_details") is False:
+        for ed in out.education:
+            ed.details = ""
+    return out
+
+
+def _build(target, r: Resume, k: float) -> int:
+    """Build the PDF into target (path or buffer) at font scale k; returns the page count."""
+    global S
+    pages = [0]
+
+    def count(_canvas, _doc):
+        pages[0] += 1
+
+    with _LOCK:
+        S = _styles(k)
+        try:
+            doc = SimpleDocTemplate(target, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
+                                    topMargin=12 * mm * k, bottomMargin=12 * mm * k,
+                                    title=f"{r.name} - Resume", author=r.name)
+            doc.build(build_story(r), onFirstPage=count, onLaterPages=count)
+        finally:
+            S = _styles()
+    return pages[0]
+
+
+def fit_one_page(r: Resume) -> tuple[Resume, float]:
+    """The first trimmed version and font scale that fits on one page (the smallest one if none does)."""
+    for c in CONTENT_STEPS:
+        for k in SCALES:
+            t = trim_resume(r, c)
+            if _build(io.BytesIO(), t, k) <= 1:
+                return t, k
+    return trim_resume(r, CONTENT_STEPS[-1]), SCALES[-1]
+
+
+def render_pdf(r: Resume, job_id: int, company: str, one_page: bool = True) -> Path:
+    """Tailored resumes are always fitted to one page; pass one_page=False for the full master."""
     path = RESUME_DIR / f"{job_id}_{slug(company)}.pdf"
-    doc = SimpleDocTemplate(str(path), pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
-                            topMargin=12 * mm, bottomMargin=12 * mm, title=f"{r.name} - Resume", author=r.name)
-    doc.build(build_story(r))
+    r, k = fit_one_page(r) if one_page else (r, 1.0)
+    _build(str(path), r, k)
     return path
 
 

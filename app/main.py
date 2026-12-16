@@ -375,7 +375,7 @@ def profile_prefs(text: str = Form(...)):
 @app.get("/profile/master.pdf")
 def master_pdf():
     from .render import render_pdf
-    path = render_pdf(profile.load_master(), 0, "master")
+    path = render_pdf(profile.load_master(), 0, "master", one_page=False)
     return FileResponse(path, media_type="application/pdf", content_disposition_type="inline")
 
 

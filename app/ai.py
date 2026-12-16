@@ -107,10 +107,13 @@ Rules:
    and you may mention them in the summary and in bullets where they extend existing work naturally.
    List every added skill in added_skills. Do not invent employers, job titles, degrees,
    certifications or metrics.
-4. Skills: put the JD's skills first in each category; drop skills irrelevant to this JD only if a
-   category has more than 12 items.
-5. Length: one to two pages. At most 6 bullets for the current role and 4 for older roles; each
-   bullet one or two lines, starting with a strong past- or present-tense verb.
+4. Skills: order the categories by how much this JD needs them, and put the JD's skills first in
+   each category. Keep at most 6 categories and 10 items per category; drop the skills least relevant
+   to this JD first.
+5. Length: exactly ONE page (the candidate is early in their career). Summary 2-3 sentences. At most
+   4 bullets for the current role and 3 for older roles, ordered most relevant first; each bullet
+   one or two lines, starting with a strong past- or present-tense verb. Projects: at most 2
+   bullets each.
 6. cover_letter: 120-180 words, plain text, addressed to the hiring team at the company, naming the
    role, two or three concrete matches, and ending with the candidate's name. No placeholders other
    than ones copied from the resume.
