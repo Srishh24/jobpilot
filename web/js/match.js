@@ -30,10 +30,14 @@ export function pattern(term) {
 
 /** Extra search terms from a skill's parts: "Digital Signal Processing (DSP)" -> ["digital signal processing", "dsp"],
  *  "Mobile Communication (4G LTE, 5G)" -> [..., "4g lte", "5g"], "Bash / Shell Scripting" -> ["bash", "shell scripting"]. */
+const subCache = new Map();
 export function subTerms(s) {
+  if (subCache.has(s)) return subCache.get(s);
   const m = s.match(/^(.*?)\s*\((.*)\)\s*$/);
   const parts = m ? [m[1], ...m[2].split(",")] : [s];
-  return parts.flatMap((p) => p.split(" / ")).map((p) => p.trim()).filter((p) => p.length >= 2 && p !== s);
+  const out = parts.flatMap((p) => p.split(" / ")).map((p) => p.trim()).filter((p) => p.length >= 2 && p !== s);
+  subCache.set(s, out);
+  return out;
 }
 
 export function allSkills(resume) {
@@ -96,14 +100,16 @@ export function keywordMatch(resume, settings, title, description) {
     const s = skill.toLowerCase().trim();
     if (!s) continue;
     const terms = [s, ...(ALIASES[s] || []), ...subTerms(s)];
-    if (terms.some((t) => pattern(t).test(text))) matched.push(skill);
+    // includes() first: it is much cheaper than the word-boundary regex and rules out most skills.
+    if (terms.some((t) => text.includes(t) && pattern(t).test(text))) matched.push(skill);
   }
   const t = (title || "").toLowerCase();
   const roles = [...(settings.targetRoles || []), ...String(resume?.headline || "").split("|")].map((r) => r.trim().toLowerCase()).filter((r) => r.length > 2);
   const roleWords = roles.flatMap((r) => r.split(/\s+/)).filter((w) => w.length > 3 && !GENERIC_WORDS.includes(w));
   const related = roles.some((r) => t.includes(r)) || roleWords.some((w) => pattern(w).test(t));
   const exp = experiencePenalty(resume, settings, title, description);
-  return { score: Math.max(0, Math.min(100, matched.length * 8 + (related ? 20 : 0) - exp.penalty)), matched, experience: exp };
+  // Cap first, then subtract: with a long skill list the raw total is often far above 100, which hid the penalty.
+  return { score: Math.max(0, Math.min(100, matched.length * 8 + (related ? 20 : 0)) - exp.penalty), matched, experience: exp };
 }
 
 export function titleExcluded(title, settings) {

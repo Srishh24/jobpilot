@@ -4,6 +4,7 @@
     uv run python scripts/web_test.py [base_url]
 """
 import json
+import re
 import sys
 
 from playwright.sync_api import sync_playwright
@@ -31,7 +32,12 @@ def fake_gemini(route):
     assert body.get("store") is False and body.get("stream") is True, "stateless + streamed"
     props = (body.get("response_format") or {}).get("schema", {}).get("properties", {})
     inp = body["input"]
-    if "match_score" in props:
+    if "results" in props:  # batch screening (Discover / AI picks): one result per <job id="...">
+        ids = re.findall(r'<job id="([^"]+)">', inp)
+        kind, out = "analyze", {"results": [{"id": i, "match_score": 81, "match_reasons": "Strong AWS automation overlap; Kubernetes is the gap.",
+                                             "experience_required": "3-5 years", "seniority": "mid", "required_skills": ["AWS", "Terraform", "Kubernetes"],
+                                             "missing_skills": ["Kubernetes", "Go"]} for i in ids]}
+    elif "match_score" in props:
         kind, out = "analyze", {"summary": "Cloud operations role on AWS.", "required_skills": ["AWS", "Terraform", "Kubernetes"],
                                 "nice_to_have": ["Go"], "experience_required": "3-5 years", "seniority": "mid", "salary": "",
                                 "apply_email": "", "match_score": 81, "match_reasons": "Strong AWS automation overlap; Kubernetes is the gap.",

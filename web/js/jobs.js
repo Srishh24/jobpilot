@@ -45,13 +45,21 @@ export function findJob(id) {
 }
 
 const scoreCache = new Map();
+let lastSkills = null, skillsKey = "";
 export function score(job, resume, settings) {
-  const key = `${job.id}|${resume ? JSON.stringify(resume.skills).length : 0}|${settings.targetRoles.join()}`;
+  // The resume object is re-read from storage on every page, so compare its content (hashed once per object).
+  if (resume?.skills !== lastSkills) {
+    lastSkills = resume?.skills;
+    const raw = resume ? `${JSON.stringify(resume.skills)}|${resume.headline}|${JSON.stringify(resume.experience?.map((e) => [e.start, e.end]))}` : "";
+    skillsKey = `${raw.length}:${hash(raw)}`;
+  }
+  const key = `${job.id}|${skillsKey}|${settings.targetRoles.join()}`;
   let s = scoreCache.get(key);
   if (!s) { s = resume ? keywordMatch(resume, settings, job.title, job.description) : { score: 0, matched: [] }; scoreCache.set(key, s); }
   return s;
 }
 export const clearScores = () => scoreCache.clear();
+function hash(str) { let h = 0; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0; return h; }
 
 export function visible(job, settings) {
   if (titleExcluded(job.title, settings)) return false;

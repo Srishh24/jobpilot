@@ -1,6 +1,6 @@
 // Things the app does with jobs and applications (AI scoring, tailoring, status changes).
 
-import { aiEnabled, aiLabel, analyze, refine, tailor } from "./ai.js";
+import { aiEnabled, aiLabel, analyze, refine, screenJobs, tailor } from "./ai.js";
 import { store } from "./store.js";
 import { activity } from "./ui.js";
 import { toast, uid } from "./util.js";
@@ -28,30 +28,66 @@ function needResume() {
 }
 
 const scoring = new Set();
-/** Score jobs with the AI in the background (AI picks). Returns when all are done. */
+const tried = new Set();         // asked this session but the AI skipped them: don't ask again until reload
+const SCREEN_SIZE = 8;           // jobs per AI request
+const ERROR_RETRY_MS = 60 * 60 * 1000;
+
+/** A failed AI check is retried after an hour (errors used to stick forever and hid the job). */
+export const recentError = (st) => !!(st?.error && st.error_at && Date.now() - st.error_at < ERROR_RETRY_MS);
+/** st: the job's saved state, if the caller already has it (reading it from storage per job is slow). */
+export const canScore = (job, st = store.jobState[job.id]) => !scoring.has(job.id) && !tried.has(job.id) && !recentError(st);
+
+/** Set when the AI is unavailable (busy, rate-limited, out of quota, bad key); cleared when a check succeeds. */
+export let scoringProblem = null;
+
+/** Score jobs with the AI in the background, several per request. Returns {scored, problem}. */
 export async function scoreJobs(jobs, { quiet = false } = {}) {
   const s = store.settings, resume = store.profile;
-  if (!resume || !aiEnabled(s)) return;
-  const todo = jobs.filter((j) => !scoring.has(j.id));
-  if (!todo.length) return;
+  if (!resume || !aiEnabled(s)) return { scored: 0, problem: null };
+  const states = store.jobState;
+  const todo = jobs.filter((j) => canScore(j, states[j.id]));
+  if (!todo.length) return { scored: 0, problem: scoringProblem };
   todo.forEach((j) => scoring.add(j.id));
-  const act = quiet ? null : activity(`Scoring ${todo.length} job${todo.length > 1 ? "s" : ""} for you`);
-  let done = 0;
+  const act = quiet ? null : activity(`Checking ${todo.length} job${todo.length > 1 ? "s" : ""} against your resume`);
+  let scored = 0, done = 0;
+  const batches = [];
+  for (let i = 0; i < todo.length; i += SCREEN_SIZE) batches.push(todo.slice(i, i + SCREEN_SIZE));
   try {
-    for (const j of todo) {
-      act?.step(`Reading “${j.title}” at ${j.company}…`);
+    // Two requests at a time (the AI layer also limits concurrency for the free tier).
+    let stop = null;
+    const run = async (batch) => {
+      if (stop) return;
+      act?.step(`Reading ${batch.length} job descriptions…`);
       try {
-        const a = await analyze(resume, j, s, { onThought: act ? (t) => act.thought(t) : undefined });
-        store.setJobState(j.id, { analysis: a, ai_score: a.match_score, error: "", ...(store.jobState[j.id]?.status === "skipped" ? {} : { status: "analyzed" }) });
-        changed({ job: j.id });
+        const byId = await screenJobs(resume, batch, s, { onThought: act ? (t) => act.thought(t) : undefined });
+        const states = store.jobState, patches = {};
+        for (const j of batch) {
+          const a = byId[j.id];
+          if (!a) { tried.add(j.id); continue; }
+          patches[j.id] = { analysis: a, ai_score: a.match_score, error: "", error_at: 0, ...(states[j.id]?.status === "skipped" ? {} : { status: "analyzed" }) };
+          scored++;
+        }
+        store.patchJobStates(patches);
+        scoringProblem = null;
+        changed({ job: batch[0].id, batch: true });
       } catch (e) {
-        // Stop the batch on account-wide problems; unscored jobs are tried again on your next visit.
-        if (["quota", "key", "busy", "rate"].includes(e.kind)) { act?.fail(e.message); if (quiet) toast(e.message, "warn", 8000); return; }
-        store.setJobState(j.id, { error: e.message });
+        if (["quota", "key", "busy", "rate", "network"].includes(e.kind)) { stop = e; return; }
+        const at = Date.now();
+        store.patchJobStates(Object.fromEntries(batch.map((j) => [j.id, { error: e.message, error_at: at }])));
       }
-      act?.progress(++done / todo.length);
+      act?.progress(++done / batches.length);
+    };
+    const queue = [...batches];
+    await Promise.all([0, 1].map(async () => { while (queue.length && !stop) await run(queue.shift()); }));
+    if (stop) {
+      scoringProblem = { message: stop.message, kind: stop.kind, at: Date.now() };
+      act?.fail(stop.message);
+      if (quiet) toast(stop.message, "warn", 8000);
+      changed({ scoring: true });
+      return { scored, problem: scoringProblem };
     }
-    act?.done(`Scored ${done} job${done > 1 ? "s" : ""}.`);
+    act?.done(`Checked ${scored} job${scored === 1 ? "" : "s"}.`);
+    return { scored, problem: null };
   } finally { todo.forEach((j) => scoring.delete(j.id)); }
 }
 

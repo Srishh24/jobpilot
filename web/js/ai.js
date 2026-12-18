@@ -44,6 +44,62 @@ export async function analyze(resume, job, settings, cb = {}) {
   return a;
 }
 
+// ---- batch screening (Discover): many jobs per AI request -----------------------------
+
+const SCREEN_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["results"],
+  properties: { results: { type: "array", items: { type: "object", additionalProperties: false,
+    required: ["id", "match_score", "match_reasons", "experience_required", "seniority", "required_skills", "missing_skills"],
+    properties: {
+      id: { type: "string", description: "The job's id, copied exactly." },
+      match_score: { type: "integer", description: "Fit from 0 to 100." },
+      match_reasons: { type: "string", description: "One sentence: the main overlap and the biggest gap." },
+      experience_required: { type: "string", description: "Years of experience asked for, e.g. '2-4 years'. Empty if not stated." },
+      seniority: { type: "string", description: "One of: intern, junior, mid, senior, lead, manager, unknown." },
+      required_skills: { type: "array", items: { type: "string" }, description: "Up to 8 key skills the job asks for." },
+      missing_skills: { type: "array", items: { type: "string" }, description: "Up to 6 of those the candidate's resume lacks." },
+    } } } },
+};
+
+const SCREEN_SYSTEM = `You screen several job descriptions for one candidate (summarised in <candidate>) and score each fit from 0 to 100.
+Scoring guide: 80+ strong fit; 55-79 good fit with some gaps; 30-54 partial fit (some skills overlap);
+below 30 poor fit. Be generous with partial overlap: the candidate wants to apply even to jobs that
+only partly match. Experience counts: if a job asks for more years than the candidate has, lower the score
+by about 10 points per missing year beyond the first, and keep it below 45 when the gap is 3 years or more.
+A senior or lead title with no stated years also lowers the score for a candidate with under 4 years.
+Return one result per job, using each job's id exactly as given.`;
+
+/** A short version of the resume for screening (fewer tokens, faster answers). */
+function compactResume(r, years) {
+  const lines = [`Headline: ${r.headline || ""}`, `Years of professional experience: ${years ?? "unknown"}`,
+    `Skills: ${allSkills(r).join(", ")}`,
+    ...(r.experience || []).map((e) => `Role: ${e.title} at ${e.company} (${[e.start, e.end].filter(Boolean).join(" - ")})`),
+    ...(r.projects || []).map((p) => `Project: ${p.name} (${p.tech || ""})`),
+    ...(r.education || []).map((e) => `Education: ${e.degree}${e.institution ? `, ${e.institution}` : ""}`)];
+  return `<candidate>\n${lines.join("\n")}\n</candidate>`;
+}
+
+/** Score up to ~8 jobs in one request. Returns {jobId: analysis}; jobs the model skipped are missing. */
+export async function screenJobs(resume, jobs, settings, cb = {}) {
+  const years = candidateYears(resume, settings);
+  const block = jobs.map((j) => `<job id="${j.id}">\nTitle: ${j.title}\nCompany: ${j.company}\nLocation: ${j.location}\n\n${(j.description || "").slice(0, 3500)}\n</job>`).join("\n\n");
+  const out = await generate(settings, { tier: "fast", system: SCREEN_SYSTEM, schema: SCREEN_SCHEMA, maxTokens: 6000, ...cb,
+    input: `${compactResume(resume, years)}\n\n${block}` });
+  const byId = {};
+  for (const x of Array.isArray(out?.results) ? out.results : []) {
+    const job = jobs.find((j) => j.id === String(x?.id));
+    if (!job) continue;
+    let score = Math.max(0, Math.min(100, Math.round(Number(x.match_score) || 0)));
+    const need = requiredYears(job.description);
+    if (years !== null && need !== null && need - years >= 3) score = Math.min(score, 45);
+    const list = (v, n) => (Array.isArray(v) ? v.map(String).filter(Boolean).slice(0, n) : []);
+    byId[job.id] = { summary: "", required_skills: list(x.required_skills, 8), nice_to_have: [], missing_skills: list(x.missing_skills, 6),
+      experience_required: String(x.experience_required || ""), seniority: String(x.seniority || "unknown"), salary: "", apply_email: "",
+      match_score: score, match_reasons: String(x.match_reasons || ""), model: aiLabel(settings, "fast"), screened: true };
+  }
+  return byId;
+}
+
 // ---- tailoring ----------------------------------------------------------------
 
 const TAILOR_SYSTEM = `You tailor a candidate's master resume to one job description so it passes ATS
