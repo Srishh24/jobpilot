@@ -3,15 +3,22 @@
 import { store } from "./store.js";
 import { findApplyEmail, keywordMatch, titleExcluded } from "./match.js";
 
-let meta = null;
+let meta = null, metaAt = 0;
 const regionCache = new Map(); // region id -> jobs[]
+const RECHECK_MS = 10 * 60 * 1000;
 
+/** Job data is re-published every few hours; a tab left open checks for a new version every 10 minutes. */
 export async function loadMeta() {
-  if (meta) return meta;
+  if (meta && Date.now() - metaAt < RECHECK_MS) return meta;
+  let next = null;
   try {
     const r = await fetch("data/meta.json", { cache: "no-cache" });
-    meta = r.ok ? await r.json() : { regions: {}, total: 0 };
-  } catch { meta = { regions: {}, total: 0 }; }
+    next = r.ok ? await r.json() : null;
+  } catch { /* offline: keep what we have */ }
+  metaAt = Date.now();
+  if (!next) return meta || (meta = { regions: {}, total: 0 });
+  if (meta && next.updated_at !== meta.updated_at) regionCache.clear();  // new jobs were published
+  meta = next;
   return meta;
 }
 

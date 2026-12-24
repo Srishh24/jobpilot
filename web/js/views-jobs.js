@@ -135,6 +135,7 @@ function jobCard(r, selected) {
 
 const analyzing = new Set();
 // The AI counts as unavailable for 15 minutes after a busy / rate-limit / quota error.
+let lastAutoCheck = 0;
 const aiDown = () => !!(scoringProblem && Date.now() - scoringProblem.at < 15 * 60 * 1000);
 
 function insight(job, st) {
@@ -235,8 +236,11 @@ export async function discover(q) {
     if (text) out = out.filter((r) => `${r.j.title} ${r.j.company} ${r.j.location} ${r.j.description}`.toLowerCase().includes(text));
     return out.sort(by[sort] || by.best);
   };
+  // Jobs to check next: ones published in the last 3 days first (so new jobs show up), then the best keyword matches.
+  const recent = (r) => Date.now() - Date.parse(r.j.first_seen || 0) < 3 * 864e5;
   const pendingOf = (all) => all.filter(waiting).filter((r) => !src || (src === "boards" ? isBoard(r.j.source) : r.j.source === src))
-    .filter((r) => !text || `${r.j.title} ${r.j.company} ${r.j.location} ${r.j.description}`.toLowerCase().includes(text)).sort((a, b) => b.kw - a.kw);
+    .filter((r) => !text || `${r.j.title} ${r.j.company} ${r.j.location} ${r.j.description}`.toLowerCase().includes(text))
+    .sort((a, b) => recent(b) - recent(a) || b.kw - a.kw);
   const allRows = await rowsFor(s, regions);
   const counts = { open: allRows.filter(passes).length, skipped: allRows.filter((r) => r.status === "skipped").length,
     applied: allRows.filter((r) => ["queued", "applied"].includes(r.status)).length };
@@ -385,7 +389,13 @@ export async function discover(q) {
     more?.addEventListener("click", () => checkJobs(1));
     if (gated) {
       paint();
-      if (pending.length && !aiDown() && shown.length < ENOUGH) checkJobs(AUTO_ROUNDS, ENOUGH);
+      // Always check a round of new jobs on opening (at most every 10 minutes, so changing filters doesn't use up the AI);
+      // two rounds when the list is still short.
+      const few = shown.length < ENOUGH;
+      if (pending.length && !aiDown() && (few || Date.now() - lastAutoCheck > 10 * 60 * 1000)) {
+        lastAutoCheck = Date.now();
+        checkJobs(few ? AUTO_ROUNDS : 1, few ? ENOUGH : Infinity);
+      }
     }
     return onChange((w) => {
       if (!w.job) return;

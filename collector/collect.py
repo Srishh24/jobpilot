@@ -214,7 +214,10 @@ def collect(cfg: dict, prev_meta: dict, prev_jobs: dict) -> tuple[dict, list[dic
             continue
         board_key = f"{old['source']}:{(old.get('publisher') or '').split(' careers')[0]}"
         if old["source"] in BOARD_SOURCES:
-            if board_key in failed_boards:  # board was down this run: keep its jobs
+            # Board was down or blocked this run (some Workday sites challenge automated requests at times):
+            # keep its jobs, but only for a week, so closed jobs don't stay listed forever.
+            seen = datetime.fromisoformat(old.get("last_seen") or old.get("first_seen") or stamp)
+            if board_key in failed_boards and seen >= now() - timedelta(days=7):
                 current[jid] = old
         elif datetime.fromisoformat(old.get("last_seen") or old.get("first_seen") or stamp) >= keep_after:
             current[jid] = old

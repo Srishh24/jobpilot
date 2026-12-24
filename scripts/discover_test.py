@@ -96,6 +96,44 @@ with sync_playwright() as p:
     more = pg.locator("#scoreall")
     check(more.is_visible() and "Check 16 more" in more.inner_text(), "'Check 16 more with AI' is offered")
 
+    # New jobs get published while 10+ jobs already pass: opening Discover checks the new ones first.
+    NEW = {"on": False}
+    def jobs_route(route):
+        r = route.fetch()
+        data = r.json()
+        if NEW["on"]:
+            new = dict(data[0], id="newjob000001", key="new|job|noida", title="AI Engineer (Fresher)", company="NewCo",
+                       description="Python, LLM evaluation, prompt engineering, 0-2 years experience.", first_seen=time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()))
+            data = [new, *data]
+        route.fulfill(response=r, body=json.dumps(data))
+    def meta_route(route):
+        r = route.fetch()
+        m = r.json()
+        if NEW["on"]:
+            m["updated_at"] = "2099-01-01T00:00:00+00:00"
+        route.fulfill(response=r, body=json.dumps(m))
+    pg.route("**/data/jobs-ncr.json", jobs_route)
+    pg.route("**/data/meta.json", meta_route)
+    pg.evaluate("() => { window.__ai = []; }")
+    NEW["on"] = True
+    sent = []
+    pg.on("request", lambda req: "generativelanguage" in req.url and sent.append(json.loads(req.post_data or "{}").get("input", "")))
+    pg.evaluate("history.replaceState(null, '', '#/discover')")
+    pg.reload()
+    pg.wait_for_selector(".jcard[data-id=newjob000001]", timeout=30000)
+    check(bool(sent) and re.findall(r'<job id="([^"]+)">', sent[0])[0] == 'newjob000001', "a newly published job is checked first when Discover opens, even with 10+ jobs already listed")
+    check(len(sent) == 2, f"only one round (2 requests) when the list is already full ({len(sent)} requests)")
+    # A tab left open picks up newly published jobs (job data is re-checked every 10 minutes).
+    NEW["on"] = False
+    got = pg.evaluate("""async () => {
+      const jobs = await import('./js/jobs.js'); const real = Date.now;
+      const before = (await jobs.loadJobs(['ncr'])).some((j) => j.id === 'newjob000001');
+      Date.now = () => real() + 11 * 60 * 1000;
+      const after = (await jobs.loadJobs(['ncr'])).some((j) => j.id === 'newjob000001');
+      Date.now = real; return [before, after]; }""")
+    check(got == [True, False], f"an open tab re-reads job data after 10 minutes (new job present before/after re-publish: {got})")
+    pg.unroute("**/data/jobs-ncr.json"); pg.unroute("**/data/meta.json")
+
     # AI busy: the page shows a warning and keyword matches instead of staying empty.
     mode["busy"] = True
     pg.evaluate("() => localStorage.setItem('jobpilot.jobstate', '{}')")
