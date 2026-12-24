@@ -218,7 +218,13 @@ def _get(url: str, **kw) -> httpx.Response:
     """GET/POST with polite retries on rate limits (429) and server errors."""
     method = kw.pop("method", "GET")
     for attempt in range(3):
-        r = httpx.request(method, url, timeout=TIMEOUT, headers={"Accept": "application/json, text/html;q=0.9", "User-Agent": UA}, **kw)
+        try:
+            r = httpx.request(method, url, timeout=TIMEOUT, headers={"Accept": "application/json, text/html;q=0.9", "User-Agent": UA}, **kw)
+        except httpx.TransportError:  # DNS hiccups and dropped connections on the CI runner: try again
+            if attempt == 2:
+                raise
+            time.sleep(3 * (attempt + 1))
+            continue
         if r.status_code not in (429, 500, 502, 503, 504):
             r.raise_for_status()
             return r
