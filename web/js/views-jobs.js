@@ -1,10 +1,11 @@
 // Home (dashboard), Discover (job list + detail), Add a job.
 
 import { aiEnabled, analyze } from "./ai.js";
-import { appFor, canScore, changed, onChange, recentError, scoreJobs, scoringProblem, tailorJob, tailorMany, tailorWithChat } from "./actions.js";
+import { appFor, canScore, changed, onChange, recentError, retryFailed, scoreJobs, scoringProblem, tailorJob, tailorMany, tailorWithChat, wasSkipped } from "./actions.js";
 import { coachHtml, mountCoach } from "./coach.js";
 import { findJob, liveSearch, loadJobs, loadMeta, makeJob, score, visible } from "./jobs.js";
 import { aiStatus } from "./llm.js";
+import { candidateYears, requiredYears } from "./match.js";
 import { store } from "./store.js";
 import { chips, empty, ext, highlight, ring } from "./ui.js";
 import { ago, day, html, toast } from "./util.js";
@@ -358,11 +359,41 @@ export async function discover(q) {
         status.innerHTML = html`<div class="callout warn">⚠ ${scoringProblem.message} Meanwhile you also see jobs the AI <b>hasn't checked yet</b>
           (keyword match only), so their score may change when you open them. <button type="button" class="link" id="retryai">Try the AI again</button></div>`.s;
       } else if (!passing) {
-        status.innerHTML = html`<div class="card flat">No job has an AI rating of ${min}+ yet.${left ? ` ${left} more aren't checked yet: press “Check more with AI”.` : " Lower “Min AI match” or pick more cities."}</div>`.s;
+        status.innerHTML = emptyHelp(left).s;
       } else {
         status.innerHTML = html`<p class="muted m0">Showing only jobs the AI rated ${min}+ for you.${left ? ` ${left} more not checked yet.` : ""}</p>`.s;
       }
       status.querySelector("#retryai")?.addEventListener("click", () => { checkJobs(1); });
+      status.querySelector("#showlower")?.addEventListener("click", (ev) => { location.hash = qs({ min: ev.target.dataset.min, job: "", limit: "" }); });
+      status.querySelector("#retryfailed")?.addEventListener("click", () => { retryFailed(failedRows().map((r) => r.j.id)); checkJobs(1); });
+      status.querySelector("#addcities")?.addEventListener("click", (ev) => {
+        store.patchSettings({ regions: [...new Set([...store.settings.regions, ...ev.target.dataset.ids.split(",")])] });
+        toast("Cities added. Checking their jobs…", "ok");
+        location.hash = `#/discover?t=${Date.now()}`;
+      });
+    };
+    // Why the list is empty, with a way forward for each reason.
+    const failedRows = () => all.filter((r) => open(r) && r.ai === null && (recentError(r.st) || wasSkipped(r.j.id)));
+    const emptyHelp = (left) => {
+      const checked = all.filter((r) => open(r) && r.ai !== null), failed = failedRows();
+      const best = checked.reduce((m, r) => Math.max(m, r.ai), 0), lower = Math.floor(best / 5) * 5;
+      const nLower = checked.filter((r) => r.ai >= lower).length;
+      const have = candidateYears(store.profile, s);
+      const senior = have === null ? 0 : checked.filter((r) => { const need = requiredYears(r.j.description); return need !== null && need - have >= 2; }).length;
+      const others = region ? [] : Object.entries(meta.regions || {}).filter(([id, r]) => !regions.includes(id) && r.count > 20)
+        .sort((a, b) => b[1].count - a[1].count).slice(0, 3);
+      const err = failed.map((r) => r.st.error).find(Boolean);
+      return html`<div class="card flat"><b>No job has an AI rating of ${min}+ yet.</b><ul class="small m0">
+        ${checked.length ? html`<li>The AI checked ${checked.length} job${checked.length === 1 ? "" : "s"} here; the best scored <b>${best}</b>.
+          ${senior ? `${senior} of them ask for at least 2 more years of experience than your ${have}.` : ""}
+          ${best && lower < min ? html`<button type="button" class="link" id="showlower" data-min="${lower}">Show the ${nLower} rated ${lower}+</button>` : ""}</li>` : ""}
+        ${failed.length ? html`<li>${failed.length} couldn't be checked${err ? html` (<span class="muted">${err.slice(0, 120)}</span>)` : ""}.
+          <button type="button" class="link" id="retryfailed">Check them again</button></li>` : ""}
+        ${left ? html`<li>${left} more aren't checked yet: press “Check more with AI”.</li>` : ""}
+        ${others.length ? html`<li>Other cities have more jobs: ${others.map(([, r]) => `${r.name.split(" (")[0]} (${r.count.toLocaleString("en-IN")})`).join(", ")}.
+          <button type="button" class="link" id="addcities" data-ids="${others.map(([id]) => id).join(",")}">Add them to my cities</button></li>` : ""}
+        ${!checked.length && !failed.length && !left ? html`<li>No job here matches your resume's keywords. Pick more cities or add skills to your resume.</li>` : ""}
+      </ul></div>`;
     };
     const refresh = async () => {
       all = await rowsFor(store.settings, regions);
@@ -376,6 +407,7 @@ export async function discover(q) {
       if (running) return;
       running = true; paint();
       try {
+        all = await rowsFor(store.settings, regions);  // saved state may have changed (e.g. failures cleared for a retry)
         for (let n = 0; n < rounds; n++) {
           const next = pendingOf(all).slice(0, ROUND).map((r) => r.j);
           if (!next.length) break;

@@ -14,7 +14,7 @@ BASE = "http://127.0.0.1:8090/"
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 R = json.load(open(ARGS[0] if ARGS else "/tmp/r.json"))  # a master resume as JSON
 errors, calls = [], []
-mode = {"busy": False}
+mode = {"busy": False, "mangle": False, "broken": 0}
 SHOTS = "--shots" in sys.argv  # save screenshots to /tmp/discover-*.png
 
 
@@ -35,11 +35,14 @@ def gemini(route):
     ids = re.findall(r'<job id="([^"]+)">', body["input"])
     calls.append(len(ids))
     time.sleep(1.5)
+    if mode["broken"] and len(ids) > 4:  # an answer cut off half-way (only for big batches)
+        mode["broken"] -= 1
+        return route.fulfill(status=200, headers={"content-type": "text/event-stream"}, body=sse('{"results": [{"id": "'))
     if mode["busy"]:
         return route.fulfill(status=503, headers={"content-type": "application/json"},
                              body=json.dumps({"error": {"code": 503, "message": "The model is overloaded.", "status": "UNAVAILABLE"}}))
     # Every other job is a good fit, so some pass and some don't.
-    res = [{"id": i, "match_score": 72 if n % 2 == 0 else 30, "match_reasons": "Python and LLM evaluation overlap.", "experience_required": "0-2 years",
+    res = [{"id": (f' "{i.upper()}"' if mode["mangle"] else i), "match_score": 72 if n % 2 == 0 else 30, "match_reasons": "Python and LLM evaluation overlap.", "experience_required": "0-2 years",
             "seniority": "junior", "required_skills": ["Python"], "missing_skills": ["Docker"]} for n, i in enumerate(ids)]
     route.fulfill(status=200, headers={"content-type": "text/event-stream"}, body=sse(json.dumps({"results": res})))
 
@@ -133,6 +136,55 @@ with sync_playwright() as p:
       Date.now = real; return [before, after]; }""")
     check(got == [True, False], f"an open tab re-reads job data after 10 minutes (new job present before/after re-publish: {got})")
     pg.unroute("**/data/jobs-ncr.json"); pg.unroute("**/data/meta.json")
+
+    # Every job was checked earlier and all scored below 55 (what a fresher sees for senior-heavy cities): the page explains why
+    # and offers a way forward instead of a bare "no jobs".
+    jobs_now = pg.evaluate("""async () => { const m = await import('./js/jobs.js'); const s = JSON.parse(localStorage.getItem('jobpilot.settings'));
+      return (await m.loadJobs(s.regions)).map((j) => j.id); }""")
+    pg.evaluate("""(ids) => { const st = {}; ids.forEach((id, n) => { st[id] = n % 10 === 0
+        ? { error: 'Gemini error 400: bad request', error_at: Date.now() }
+        : { status: 'analyzed', ai_score: 30 + (n % 19), analysis: { match_score: 30 + (n % 19), match_reasons: 'Asks for more experience.',
+            required_skills: [], missing_skills: [], experience_required: '5+ years', seniority: 'senior', screened: true } }; });
+      localStorage.setItem('jobpilot.jobstate', JSON.stringify(st)); }""", jobs_now)
+    sent.clear()
+    pg.evaluate("history.replaceState(null, '', '#/discover')")
+    pg.reload()
+    pg.wait_for_selector("#gatestatus #showlower", timeout=20000)
+    help_text = pg.inner_text("#gatestatus")
+    if SHOTS: pg.screenshot(path="/tmp/discover-4-empty.png")
+    check("best scored 48" in help_text and "couldn't be checked" in help_text and "Other cities have more jobs" in help_text,
+          f"empty list explains why: {help_text[:300]!r}")
+    check(not sent, "no AI calls when there is nothing new to check")
+    pg.click("#showlower")
+    pg.wait_for_selector(".jcard", timeout=15000)
+    check("min=45" in pg.url and pg.locator(".jcard").count() > 5, f"'Show the … rated 45+' lists them ({pg.locator('.jcard').count()} jobs)")
+    pg.evaluate("history.replaceState(null, '', '#/discover')"); pg.reload()
+    pg.wait_for_selector("#gatestatus #retryfailed", timeout=20000)
+    mode["mangle"] = True
+    pg.click("#retryfailed")
+    pg.wait_for_selector(".jcard", timeout=30000)
+    check(bool(sent) and pg.locator(".jcard").count() > 0, f"'Check them again' re-checks failed jobs; ids the AI mangled still match ({pg.locator('.jcard').count()} now pass)")
+    mode["mangle"] = False
+    before = pg.evaluate("JSON.parse(localStorage.getItem('jobpilot.settings')).regions")
+    pg.evaluate("""(ids) => { const st = {}; for (const id of ids) st[id] = { status: 'analyzed', ai_score: 40, analysis: { match_score: 40, match_reasons: 'x',
+      required_skills: [], missing_skills: [], screened: true } }; localStorage.setItem('jobpilot.jobstate', JSON.stringify(st)); }""", jobs_now)
+    pg.evaluate("history.replaceState(null, '', '#/discover')"); pg.reload()
+    try:
+        pg.wait_for_selector("#gatestatus #addcities", timeout=30000)
+    except Exception:
+        print("status:", pg.inner_text("#gatestatus")[:500], "| cards:", pg.locator(".jcard").count()); raise
+    pg.click("#addcities")
+    pg.wait_for_function("() => JSON.parse(localStorage.getItem('jobpilot.settings')).regions.length > %d" % len(before), timeout=10000)
+    check(True, f"'Add them to my cities' adds the suggested cities ({before} -> {pg.evaluate('JSON.parse(localStorage.getItem(`jobpilot.settings`)).regions')})")
+    pg.evaluate("(r) => { const s = JSON.parse(localStorage.getItem('jobpilot.settings')); s.regions = r; localStorage.setItem('jobpilot.settings', JSON.stringify(s)); }", before)
+
+    # A cut-off answer for 8 jobs: they are re-asked in two halves of 4 and still get scored.
+    pg.evaluate("() => localStorage.setItem('jobpilot.jobstate', '{}')")
+    mode["broken"] = 2
+    calls.clear()
+    pg.evaluate("history.replaceState(null, '', '#/discover')"); pg.reload()
+    pg.wait_for_function("() => document.querySelector('#gatestatus') && !document.querySelector('#gatestatus .spinner') && document.querySelector('.jcard')", timeout=60000)
+    check(4 in calls and pg.locator(".jcard").count() > 0, f"cut-off answers are retried in halves ({calls})")
 
     # AI busy: the page shows a warning and keyword matches instead of staying empty.
     mode["busy"] = True

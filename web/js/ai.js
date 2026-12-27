@@ -83,12 +83,17 @@ function compactResume(r, years) {
 export async function screenJobs(resume, jobs, settings, cb = {}) {
   const years = candidateYears(resume, settings);
   const block = jobs.map((j) => `<job id="${j.id}">\nTitle: ${j.title}\nCompany: ${j.company}\nLocation: ${j.location}\n\n${(j.description || "").slice(0, 3500)}\n</job>`).join("\n\n");
-  const out = await generate(settings, { tier: "fast", system: SCREEN_SYSTEM, schema: SCREEN_SCHEMA, maxTokens: 6000, ...cb,
+  const out = await generate(settings, { tier: "fast", system: SCREEN_SYSTEM, schema: SCREEN_SCHEMA, maxTokens: 8000, ...cb,
     input: `${compactResume(resume, years)}\n\n${block}` });
+  const results = Array.isArray(out?.results) ? out.results : [];
+  const clean = (v) => String(v ?? "").trim().replace(/^["'#]+|["']+$/g, "").toLowerCase();
+  // Match each result to its job by id; if the model mangled the ids but answered every job in order, match by position.
+  const matched = results.map((x) => jobs.find((j) => j.id.toLowerCase() === clean(x?.id)));
+  if (results.length === jobs.length && matched.some((m) => !m)) results.forEach((_, i) => { if (!matched[i] && !matched.includes(jobs[i])) matched[i] = jobs[i]; });
   const byId = {};
-  for (const x of Array.isArray(out?.results) ? out.results : []) {
-    const job = jobs.find((j) => j.id === String(x?.id));
-    if (!job) continue;
+  results.forEach((x, i) => {
+    const job = matched[i];
+    if (!job || byId[job.id]) return;
     let score = Math.max(0, Math.min(100, Math.round(Number(x.match_score) || 0)));
     const need = requiredYears(job.description);
     if (years !== null && need !== null && need - years >= 3) score = Math.min(score, 45);
@@ -96,7 +101,7 @@ export async function screenJobs(resume, jobs, settings, cb = {}) {
     byId[job.id] = { summary: "", required_skills: list(x.required_skills, 8), nice_to_have: [], missing_skills: list(x.missing_skills, 6),
       experience_required: String(x.experience_required || ""), seniority: String(x.seniority || "unknown"), salary: "", apply_email: "",
       match_score: score, match_reasons: String(x.match_reasons || ""), model: aiLabel(settings, "fast"), screened: true };
-  }
+  });
   return byId;
 }
 

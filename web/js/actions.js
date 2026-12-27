@@ -36,6 +36,13 @@ const ERROR_RETRY_MS = 60 * 60 * 1000;
 export const recentError = (st) => !!(st?.error && st.error_at && Date.now() - st.error_at < ERROR_RETRY_MS);
 /** st: the job's saved state, if the caller already has it (reading it from storage per job is slow). */
 export const canScore = (job, st = store.jobState[job.id]) => !scoring.has(job.id) && !tried.has(job.id) && !recentError(st);
+/** The AI was asked about this job this session but left it out of its answer. */
+export const wasSkipped = (id) => tried.has(id);
+/** Forget failures and skips so these jobs are checked again. */
+export function retryFailed(ids) {
+  ids.forEach((id) => tried.delete(id));
+  store.patchJobStates(Object.fromEntries(ids.map((id) => [id, { error: "", error_at: 0 }])));
+}
 
 /** Set when the AI is unavailable (busy, rate-limited, out of quota, bad key); cleared when a check succeeds. */
 export let scoringProblem = null;
@@ -54,8 +61,8 @@ export async function scoreJobs(jobs, { quiet = false } = {}) {
   for (let i = 0; i < todo.length; i += SCREEN_SIZE) batches.push(todo.slice(i, i + SCREEN_SIZE));
   try {
     // Two requests at a time (the AI layer also limits concurrency for the free tier).
-    let stop = null;
-    const run = async (batch) => {
+    let stop = null, fails = 0;
+    const run = async (batch, depth = 0) => {
       if (stop) return;
       act?.step(`Reading ${batch.length} job descriptions…`);
       try {
@@ -72,10 +79,20 @@ export async function scoreJobs(jobs, { quiet = false } = {}) {
         changed({ job: batch[0].id, batch: true });
       } catch (e) {
         if (["quota", "key", "busy", "rate", "network"].includes(e.kind)) { stop = e; return; }
+        // A cut-off or malformed answer usually means too much text at once: try once more in two halves.
+        if (depth === 0 && batch.length > 1) {
+          const half = Math.ceil(batch.length / 2);
+          await run(batch.slice(0, half), 1);
+          await run(batch.slice(half), 1);
+          return;
+        }
+        // The same error on every request (e.g. the AI rejects the request) is a problem with the AI, not these jobs.
+        if (++fails >= 2 && !scored) { stop = e; return; }
         const at = Date.now();
         store.patchJobStates(Object.fromEntries(batch.map((j) => [j.id, { error: e.message, error_at: at }])));
+        changed({ job: batch[0].id, batch: true });
       }
-      act?.progress(++done / batches.length);
+      if (!depth) act?.progress(++done / batches.length);
     };
     const queue = [...batches];
     await Promise.all([0, 1].map(async () => { while (queue.length && !stop) await run(queue.shift()); }));
