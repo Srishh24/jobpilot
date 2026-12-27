@@ -72,7 +72,13 @@ export async function home() {
   const name = firstName();
   let rows = store.profile ? await rowsFor(s) : [];
   const fresh = rows.filter((r) => r.fresh && open(r) && r.kw >= s.minKeyword).length;
-  const candidates = rows.filter((r) => open(r) && r.kw >= s.minKeyword).sort((a, b) => b.best - a.best || b.kw - a.kw);
+  // With AI on, AI-checked jobs rated well come first and AI-checked low scorers are left out; unchecked keyword
+  // matches only fill the remaining places until the AI has checked them (a keyword 100 must not outrank an AI 80).
+  const gate = st.on && s.autoPicks;
+  const pickable = (r) => open(r) && r.kw >= s.minKeyword && (!gate || r.ai === null || r.ai >= s.minAiScore);
+  const rank = (a, b) => (gate ? (b.ai !== null) - (a.ai !== null) : 0) || b.best - a.best || b.kw - a.kw;
+  const topPicks = (list) => list.filter(pickable).sort(rank);
+  const candidates = topPicks(rows);
   const picks = candidates.slice(0, 6);
   const drafts = apps.filter((a) => a.status === "draft");
   const stale = apps.filter((a) => a.status === "applied" && Date.now() - Date.parse(a.applied_at || a.updated_at) > 7 * 864e5);
@@ -94,7 +100,7 @@ export async function home() {
     </div>
     <section class="card">
       <div class="row spread"><h2 class="m0">${st.on ? "✨ AI picks for you" : "Top matches for you"}</h2><a href="#/discover">See all ${candidates.length} →</a></div>
-      ${st.on ? html`<p class="small muted">Your best keyword matches, re-scored by ${st.name} against your whole resume.</p>`
+      ${st.on ? html`<p class="small muted">Jobs ${st.name} rated ${s.minAiScore}+ against your whole resume. Jobs without ✨ aren't checked yet.</p>`
               : html`<p class="small muted">Ranked by keyword match. <a href="#/settings?focus=ai">Connect a free AI</a> and it reads every job and explains the fit.</p>`}
       <div class="picks" id="picks">${picks.length ? picks.map(pickCard) : empty("🔎", "No matches yet", "Add more skills to your resume, or choose more cities in Settings.")}</div>
     </section>
@@ -104,15 +110,26 @@ export async function home() {
     </ul></section>` : ""}` : ""}`,
   mount(el) {
     if (!st.on || !s.autoPicks || !store.profile) return;
-    const todo = picks.filter((r) => r.ai === null && canScore(r.j, r.st)).map((r) => r.j);
-    const off = onChange(async () => {
+    let live = true, timer = 0;
+    const repaint = async () => {
       rows = await rowsFor(store.settings);
-      const top = rows.filter((r) => open(r) && r.kw >= s.minKeyword).sort((a, b) => b.best - a.best || b.kw - a.kw).slice(0, 6);
-      const box = el.querySelector("#picks");
-      if (box) box.innerHTML = top.map(pickCard).map((x) => x.s).join("");
-    });
-    if (todo.length) scoreJobs(todo);
-    return off;
+      const top = topPicks(rows).slice(0, 6), box = el.querySelector("#picks");
+      if (box) box.innerHTML = top.length ? top.map(pickCard).map((x) => x.s).join("") : empty("🔎", "No matches yet", "Add more skills to your resume, or choose more cities in Settings.").s;
+      return top;
+    };
+    const off = onChange(() => { clearTimeout(timer); timer = setTimeout(repaint, 300); });
+    // Check the unchecked picks; low scorers drop out and the next ones move up, so check those too (a few rounds at most).
+    (async () => {
+      let top = picks;
+      for (let round = 0; round < 3 && live; round++) {
+        const todo = top.filter((r) => r.ai === null && canScore(r.j, r.st)).map((r) => r.j);
+        if (!todo.length) break;
+        const res = await scoreJobs(todo, { quiet: round > 0 });
+        if (res.problem || !live) break;
+        top = await repaint();
+      }
+    })();
+    return () => { live = false; off(); };
   } };
 }
 
